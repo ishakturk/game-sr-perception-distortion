@@ -38,12 +38,13 @@ python -m gamesr.train --config configs/espcn_l1_rgb.yaml --seed 0 \
 | Optimiser | Adam (β = 0.9, 0.999), learning rate 1e-3, cosine decay to 1e-5 |
 | Iterations | 30,000 provisional; fixed after the smoke test |
 | Validation | all 240 Town07 frames every 1,000 iterations |
-| Model selection | best validation PSNR-Y → `best.pt` |
+| Model selection (`train.select`) | best Town07 PSNR-Y for L1 runs, lowest Town07 LPIPS for perceptual runs → `best.pt` |
 
 Validation PSNR uses the usual SR protocol: luma Y = (65.481·R + 128.553·G + 24.966·B + 16)/255
 (BT.601), 2-pixel border crop, prediction quantised to 8 bits like the evaluated PNGs
-(`gamesr.train.psnr_y`). It is only used to select the checkpoint; the reported numbers come
-from `gamesr.metrics` (#4) through `gamesr.evaluate` (#10).
+(`gamesr.train.psnr_y`). Validation LPIPS uses AlexNet features (`lpips` package) on the same 8-bit
+prediction, inputs mapped to [-1, 1]. Both only select checkpoints and λ; the reported numbers
+come from `gamesr.metrics` (#4) through `gamesr.evaluate` (#10).
 
 A run folder `<runs>/<method>/seed<k>/` holds `last.pt` (full state, every 1,000
 iterations), `best.pt`, `history.json` and `config.yaml`. Running the same command again
@@ -54,6 +55,33 @@ training the same run on the same machine.
 On Colab, the *Training* section of `notebooks/colab_setup.ipynb` runs the smoke test,
 launches all config × seed runs in the background (several processes share the GPU),
 plots learning curves and commits the exported files.
+
+## Perceptual loss (#8)
+
+L = L1 + λ·L_VGG with L_VGG the mean absolute difference of VGG19 `conv5_4` features (before
+the ReLU, as in ESRGAN) of prediction and ground truth, ImageNet weights, frozen, ImageNet
+normalisation (`gamesr.losses.VGGLoss`; features in bfloat16 on the GPU, distance in float32). `conv5_4` is the deepest convolution: it compares
+textures and structure rather than pixels, which is what the perceptual loss should add on top
+of L1. The models train from scratch with the same schedule as the L1 runs; only the loss and
+the checkpoint selection (lowest Town07 LPIPS) change. The validation loss stays L1 for every
+run: VGG features of all 240 full Town07 frames would cost more than the training between two
+validations.
+
+| Config | Runs |
+|---|---|
+| `configs/sweep/espcn_vgg_rgb_lam{0.01,0.1,1}.yaml` | λ sweep: RGB, seed 0, Town07 only |
+| `configs/espcn_vgg_rgb.yaml`, `espcn_vgg_rgbd.yaml` | chosen λ, seeds 0, 1, 2 |
+
+**Selection rule for λ, fixed before the sweep was run:** on Town07, among
+λ ∈ {0.01, 0.1, 1}, take the λ with the lowest LPIPS whose PSNR-Y is at most 1 dB below
+`espcn_l1_rgb` seed 0 (λ = 0); if no λ qualifies, take the smallest λ. Plain "lowest LPIPS"
+would favour the largest λ by construction; the 1 dB budget keeps the chosen model a usable
+point on the perception-distortion curve, and every sweep point is reported in #12 anyway.
+
+The sweep summary (`gamesr.train.score_checkpoint`, notebook cell) scores the best checkpoint
+of every sweep run and of `espcn_l1_rgb` (λ = 0) on Town07 and writes
+`results/sweep/vgg_lambda.csv`; all sweep checkpoints are committed, as they form the
+perception-distortion curve of the ablation (#12).
 
 ## Committed artefacts
 
