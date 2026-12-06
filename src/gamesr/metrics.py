@@ -95,8 +95,12 @@ def _mask_tensor(mask, shape, device) -> torch.Tensor | None:
 
 
 def _prepare(pred, gt, mask):
-    """Tensors (1,3,H,W) on pred's device plus the boolean mask (H, W) or None."""
-    device = pred.device if isinstance(pred, torch.Tensor) else None
+    """Tensors (1,3,H,W) on one device plus the boolean mask (H, W) or None.
+
+    The device is ``pred``'s if it is a tensor, else ``gt``'s if that is a tensor, else the
+    CPU, so a NumPy prediction is compared with a CUDA ground truth on the GPU.
+    """
+    device = next((x.device for x in (pred, gt) if isinstance(x, torch.Tensor)), torch.device("cpu"))
     p, g = to_tensor(pred, device), to_tensor(gt, device)
     if p.shape != g.shape:
         raise ValueError(f"pred {tuple(p.shape)} and gt {tuple(g.shape)} differ in shape")
