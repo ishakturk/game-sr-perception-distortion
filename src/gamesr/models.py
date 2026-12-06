@@ -63,3 +63,13 @@ def build_espcn(inputs: str = "rgb", **kwargs) -> ESPCN:
 
 def count_parameters(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+def load_model(path, device: str | torch.device = "cpu") -> tuple[ESPCN, dict]:
+    """Rebuild a trained ESPCN from a checkpoint written by ``gamesr.train`` (``best.pt`` or a
+    committed ``checkpoints/<method>/seed<k>.pt``). Returns the model in eval mode and the
+    checkpoint metadata (``method``, ``seed``, ``iteration``, ``val_psnr_y``, ``config``)."""
+    ckpt = torch.load(path, map_location=device, weights_only=True)
+    model = build_espcn(**ckpt["config"]["model"]).to(device).eval()
+    model.load_state_dict(ckpt["model"])
+    return model, {k: v for k, v in ckpt.items() if k != "model"}

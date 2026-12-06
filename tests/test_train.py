@@ -1,0 +1,180 @@
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from gamesr import losses as L  # noqa: E402
+from gamesr import predict as P  # noqa: E402
+from gamesr import train as T  # noqa: E402
+from gamesr.models import load_model  # noqa: E402
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+TRAIN_IDS = ["dynamic_town01_00_00000000", "static_town03_07_00000010", "dynamic_town08_19_00000050"]
+VAL_IDS = ["dynamic_town07_00_00000000", "static_town07_12_00000020"]
+
+
+@pytest.fixture
+def cache(tmp_path, make_cache):
+    rng = np.random.default_rng(0)
+    h, w = 16, 24
+    for split, ids in (("train", TRAIN_IDS), ("val", VAL_IDS)):
+        make_cache(tmp_path / "cache", split, ids,
+                   rng.integers(0, 256, (len(ids), h, w, 3), dtype=np.uint8),
+                   rng.uniform(1, 1000, (len(ids), h, w)))
+    return tmp_path / "cache"
+
+
+def tiny(inputs="rgb", **train):
+    return T.load_config(overrides={
+        "method": f"tiny_{inputs}", "model": {"inputs": inputs},
+        "data": {"lr_patch": 8, "batch_size": 2, "patches_per_frame": 2, "num_workers": 0},
+        "train": {"iterations": 6, "val_every": 3, "ckpt_every": 3, "log_every": 2, **train}})
+
+
+# --- config ------------------------------------------------------------------------------
+
+def test_committed_configs_differ_only_in_input():
+    rgb = T.load_config(CONFIGS / "espcn_l1_rgb.yaml")
+    rgbd = T.load_config(CONFIGS / "espcn_l1_rgbd.yaml")
+    assert (rgb["method"], rgbd["method"]) == ("espcn_l1_rgb", "espcn_l1_rgbd")
+    assert (rgb["model"]["inputs"], rgbd["model"]["inputs"]) == ("rgb", "rgbd")
+    strip = lambda c: {k: v for k, v in c.items() if k not in ("method", "model")}  # noqa: E731
+    assert strip(rgb) == strip(rgbd)
+    assert rgb["loss"] == {"l1": 1.0}
+
+
+def test_overrides_are_typed():
+    cfg = T.load_config(CONFIGS / "espcn_l1_rgb.yaml",
+                        ["train.iterations=500", "optim.lr=2e-4", "data.hflip=false"])
+    assert cfg["train"]["iterations"] == 500
+    assert cfg["optim"]["lr"] == pytest.approx(2e-4)
+    assert cfg["data"]["hflip"] is False
+    with pytest.raises(ValueError):
+        T.load_config(CONFIGS / "espcn_l1_rgb.yaml", ["train.iterations"])
+
+
+def test_method_is_required():
+    with pytest.raises(ValueError, match="method"):
+        T.load_config()
+
+
+# --- loss and metric ---------------------------------------------------------------------
+
+def test_l1_loss():
+    pred, target = torch.zeros(2, 3, 4, 4), torch.full((2, 3, 4, 4), 0.25)
+    total, parts = L.CompositeLoss({"l1": 2.0})(pred, target)
+    assert float(total) == pytest.approx(0.5)
+    assert float(parts["l1"]) == pytest.approx(0.25)
+    with pytest.raises(ValueError):
+        L.CompositeLoss({"vgg": 1.0})
+
+
+def test_psnr_y_known_value_and_border():
+    target = torch.full((1, 3, 10, 10), 100 / 255)
+    pred = target + 10 / 255
+    expected = -20 * np.log10(10 / 255 * (65.481 + 128.553 + 24.966) / 255)
+    assert float(T.psnr_y(pred, target)) == pytest.approx(expected, rel=1e-4)
+    # errors only inside the cropped border do not count
+    noisy = target.clone()
+    noisy[..., :2, :] = 0
+    assert float(T.psnr_y(noisy, target, border=2)) > 100
+    assert float(T.psnr_y(noisy, target, border=0)) < 30
+
+
+# --- training ----------------------------------------------------------------------------
+
+def test_train_writes_run_files_and_exports(tmp_path, cache):
+    run_dir = T.train(tiny(), seed=0, runs_root=tmp_path / "runs", cache_dir=cache,
+                      device="cpu", export_to=tmp_path / "repo")
+    assert run_dir == tmp_path / "runs" / "tiny_rgb" / "seed0"
+    assert {"last.pt", "best.pt", "history.json", "config.yaml"} <= {p.name for p in run_dir.iterdir()}
+    history = json.loads((run_dir / "history.json").read_text())
+    assert [e["iteration"] for e in history["train"]] == [2, 4, 6]
+    assert [e["iteration"] for e in history["val"]] == [3, 6]
+    assert history["best"]["iteration"] in (3, 6)
+    assert history["params"] == 26796
+
+    model, meta = load_model(run_dir / "best.pt")
+    assert (meta["method"], meta["seed"], model.in_channels) == ("tiny_rgb", 0, 3)
+    assert meta["val_psnr_y"] == pytest.approx(history["best"]["val_psnr_y"])
+    assert (tmp_path / "repo" / "checkpoints" / "tiny_rgb" / "seed0.pt").is_file()
+    assert (tmp_path / "repo" / "results" / "train" / "tiny_rgb" / "seed0" / "history.json").is_file()
+
+
+def test_resumed_run_matches_an_uninterrupted_one(tmp_path, cache):
+    full = T.train(tiny(), 1, tmp_path / "a", cache, "cpu")
+    T.train(tiny(), 1, tmp_path / "b", cache, "cpu", max_steps=3)
+    assert torch.load(tmp_path / "b" / "tiny_rgb" / "seed1" / "last.pt", weights_only=False)["iteration"] == 3
+    resumed = T.train(tiny(), 1, tmp_path / "b", cache, "cpu")
+
+    a = torch.load(full / "last.pt", weights_only=False)
+    b = torch.load(resumed / "last.pt", weights_only=False)
+    assert a["iteration"] == b["iteration"] == 6
+    for k in a["model"]:
+        torch.testing.assert_close(a["model"][k], b["model"][k])
+    assert [v["val_psnr_y"] for v in a["history"]["val"]] == pytest.approx(
+        [v["val_psnr_y"] for v in b["history"]["val"]])
+
+
+def test_finished_run_is_not_retrained(tmp_path, cache, capsys):
+    T.train(tiny(), 0, tmp_path / "runs", cache, "cpu")
+    capsys.readouterr()
+    T.train(tiny(), 0, tmp_path / "runs", cache, "cpu")
+    out = capsys.readouterr().out
+    assert "resuming at iteration 6" in out and " it " not in out
+
+
+def test_stale_lock_is_ignored_and_removed(tmp_path, cache):
+    run_dir = tmp_path / "tiny_rgb" / "seed0"
+    run_dir.mkdir(parents=True)
+    (run_dir / "RUNNING").write_text("some-old-colab-vm 1234")
+    T.train(tiny(iterations=2, val_every=2, ckpt_every=2), 0, tmp_path, cache, "cpu")
+    assert not (run_dir / "RUNNING").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process liveness check is POSIX only")
+def test_live_lock_blocks_a_second_process(tmp_path, cache):
+    import socket
+
+    run_dir = tmp_path / "tiny_rgb" / "seed0"
+    run_dir.mkdir(parents=True)
+    (run_dir / "RUNNING").write_text(f"{socket.gethostname()} {os.getpid()}")
+    with pytest.raises(RuntimeError, match="already being trained"):
+        T.train(tiny(), 0, tmp_path, cache, "cpu")
+
+
+def test_rgbd_run(tmp_path, cache):
+    run_dir = T.train(tiny("rgbd", iterations=2, val_every=2, ckpt_every=2), 0, tmp_path, cache, "cpu")
+    assert load_model(run_dir / "best.pt")[0].in_channels == 4
+
+
+# --- predictions -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("inputs", ["rgb", "rgbd"])
+def test_predict_split_writes_contract_pngs(tmp_path, cache, inputs):
+    import cv2
+
+    from gamesr import data as D
+
+    run_dir = T.train(tiny(inputs, iterations=2, val_every=2, ckpt_every=2), 2, tmp_path / "runs", cache, "cpu")
+    out = P.predict_split(run_dir / "best.pt", "val", tmp_path / "outputs", cache, "cpu")
+    assert out == tmp_path / "outputs" / f"tiny_{inputs}" / "2"
+    assert sorted(p.stem for p in out.glob("*.png")) == sorted(VAL_IDS)
+
+    model, _ = load_model(run_dir / "best.pt")
+    pair = D.load_pair(VAL_IDS[0], cache)
+    expected = P.upscale_frame(model, pair["lr"], pair["depth"])
+    written = cv2.cvtColor(cv2.imread(str(out / f"{VAL_IDS[0]}.png")), cv2.COLOR_BGR2RGB)
+    assert written.shape == (32, 48, 3)
+    np.testing.assert_array_equal(written, expected)
+
+
+def test_upscale_frame_needs_depth_for_rgbd(tmp_path, cache):
+    run_dir = T.train(tiny("rgbd", iterations=2, val_every=2, ckpt_every=2), 0, tmp_path, cache, "cpu")
+    model, _ = load_model(run_dir / "best.pt")
+    with pytest.raises(ValueError, match="depth"):
+        P.upscale_frame(model, np.zeros((4, 4, 3), np.uint8))
