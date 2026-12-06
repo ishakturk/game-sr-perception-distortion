@@ -234,3 +234,39 @@ Cache on disk: 16.9 GB (train), 4.8 GB (val), 4.8 GB (test). Peak local disk use
 The contract in [CONTRIBUTING.md](../CONTRIBUTING.md#interface-contract) is confirmed as
 written: `lr` (720, 960, 3), `hr` (1440, 1920, 3), `depth` (720, 960) float32 metres from the
 native LR depth file, `seg` (1440, 1920) CARLA 0.9.14+ ids from the HR segmentation file.
+`gamesr.data.load_pair(frame_id)` implements it on top of the cache (float16 depth is cast
+to float32) and also returns `hr_depth`. `seg` and `hr_depth` are only cached for val and
+test frames and are `None` for training frames.
+
+## Splits and datasets
+
+The committed files `splits/{train,val,test}.csv` list every frame of each split (frame id,
+town, kind, sequence, stem, folder relative to the data root). They are generated from the
+cache with `python -m gamesr.splits --cache /content/cache`; `colab_setup.ipynb` checks in
+every session that the cache holds exactly these frames (`gamesr.splits.check_cache`).
+
+```python
+from torch.utils.data import DataLoader
+from gamesr import data as D
+
+train = D.PatchDataset("/content/cache", "train", lr_patch=96, use_depth=True, seed=0)
+loader = DataLoader(train, batch_size=16, shuffle=True, num_workers=4)
+for epoch in range(epochs):
+    train.set_epoch(epoch)            # new crops every epoch, independent of the worker count
+    for batch in loader:              # batch["lr"]: (B, 4, 96, 96), batch["hr"]: (B, 3, 192, 192)
+        ...
+
+val = D.FrameDataset("/content/cache", "val", use_depth=True)   # full frames + frame_id
+```
+
+| Item | Value |
+|---|---|
+| input | RGB / 255, plus `normalize_depth(d)` as a 4th channel when `use_depth` |
+| depth normalisation | `log(1 + d) / log(1 + 1000)`, one global `d_max` = far plane, in [0, 1]; `depth_norm="linear"` gives `d / 1000` for the ablation (#12) |
+| patches | LR 96×96 at a random position, HR 192×192 at twice the position (grids are aligned) |
+| augmentation | horizontal flip with probability 0.5, applied to LR, depth and HR together |
+| randomness | crops and flips from `(seed, epoch, index)`; call `set_epoch` each epoch and keep `persistent_workers=False` |
+| epoch length | every training frame `patches_per_frame` = 16 times (23,040 patches) |
+
+`gamesr.data.network_input(lr_rgb, lr_depth)` builds the same input from full arrays, for
+inference in training, baselines and evaluation.

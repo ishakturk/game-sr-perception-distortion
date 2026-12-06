@@ -40,7 +40,7 @@ other person's module is fine, but mention it in the PR and ask for their review
 
 | Owner | Files |
 |---|---|
-| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `cache.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
+| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `cache.py`, `splits.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
 | @Burakcanoztolan (metrics and evaluation) | `src/gamesr/metrics.py`, `baselines.py`, `timing.py`, `evaluate.py`, `analysis.py` |
 | Shared | `src/gamesr/utils.py`, `tests/`, `README.md`, `deliverables/` |
 
@@ -60,7 +60,8 @@ Predictions: outputs/<method>/<seed>/<frame_id>.png  # 1920x1440 RGB, written by
 
 Confirmed on the real data in issue #2 (see [docs/data.md](docs/data.md)): depth is
 decoded from the native LR depth file, `seg` holds CARLA 0.9.14+ ids
-(`gamesr.data.SEG_CLASSES`; pole 6, traffic light 7, traffic sign 8). Change the contract only
+(`gamesr.data.SEG_CLASSES`; pole 6, traffic light 7, traffic sign 8). `seg` is cached for val
+and test frames only (`None` for training frames). Change the contract only
 through a PR that both of us approve.
 
 ## Colab workflow
