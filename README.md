@@ -64,6 +64,7 @@ src/gamesr/      Python package: data, models, losses, training, metrics, evalua
 configs/         experiment configurations
 splits/          committed train/val/test frame lists
 tests/           pytest unit tests
+notebooks/       Colab setup and exploration notebooks (English)
 results/         result tables and figures (committed)
 checkpoints/     small trained weights (committed)
 deliverables/    course deliverables (in Turkish): notebook, report, slides
@@ -71,6 +72,10 @@ data/, outputs/  dataset and prediction images (git-ignored)
 ```
 
 ## Setup
+
+Experiments run on Google Colab: open
+[`notebooks/colab_setup.ipynb`](notebooks/colab_setup.ipynb) at the start of each session.
+It installs everything, downloads the data and runs the tests. For local development:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate

@@ -62,6 +62,44 @@ The exact depth encoding and G-buffer resolutions are confirmed in issue #2; unt
 the shapes above are the target. Change the contract only through a PR that both of us
 approve.
 
+## Colab workflow
+
+All downloading, preprocessing, training and evaluation run on Google Colab (A100 or L4)
+to benefit from its bandwidth and GPUs. Code is written locally and reaches Colab through
+GitHub.
+
+1. Write code locally on your feature branch, push it.
+2. In Colab, open [`notebooks/colab_setup.ipynb`](notebooks/colab_setup.ipynb) and run it
+   at the start of **every** session (set `BRANCH` to your branch). It mounts Drive,
+   clones/pulls the repo, installs the package, downloads the data and runs the tests.
+3. Run your experiments; write checkpoints, histories and results under
+   `/content/drive/MyDrive/game-sr/` during training so a disconnect loses nothing.
+   Training scripts must be able to resume from the last checkpoint.
+
+| Where | What | Lifetime |
+|---|---|---|
+| `/content/data` (local disk) | raw dataset, re-downloaded each session (a few minutes) | session |
+| `/content/cache` (local disk) | preprocessed cache, copied from Drive | session |
+| `MyDrive/game-sr/` (your Drive) | cache, checkpoints, logs, results | permanent |
+| GitHub | code, configs, splits, **small** checkpoints, result CSVs/figures | permanent, shared |
+
+**Each person uses their own Google Drive and their own Colab Secrets.** Both are tied to
+the Google account running the notebook, so nothing has to be shared:
+
+- `GITHUB_TOKEN` (only if you push from Colab): a fine-grained token limited to this
+  repository with *Contents: read/write*.
+- `GIT_USER_NAME`, `GIT_USER_EMAIL` (only if you commit from Colab): use your GitHub
+  no-reply email.
+- `HF_TOKEN` (optional): the dataset is public, a token only avoids rate limits.
+
+Never paste a token into a notebook cell, a commit or an issue.
+
+**Sharing between us goes through GitHub, not Drive.** Checkpoints are small (ESPCN is
+~100 KB), so @ishakturk commits them and @Burakcanoztolan evaluates them directly; large
+prediction images are never exchanged. If one of us builds the preprocessed cache, the
+other can rebuild it from the same script in a few minutes, or the owner can share that
+single Drive folder (the other adds a shortcut to their own *My Drive*).
+
 ## Experimental hygiene
 
 - Split is by town: **train** Town01-04, 06, 08 · **validation** Town07 · **test** Town05.
