@@ -14,9 +14,9 @@ python -m gamesr.download --out data            # Colab: --out /content/data
 ```
 
 [`src/gamesr/download.py`](../src/gamesr/download.py) fetches the tars with `huggingface_hub`,
-extracts them in place, deletes them, and writes a `.extracted` marker (with the download and
-extraction times) so that repeated calls do nothing. `notebooks/colab_setup.ipynb` calls it at
-the start of every session.
+extracts them in place, deletes them, and writes a `.extracted-<split>` marker (with the
+download and extraction times) so that repeated calls do nothing. It is only needed once, to
+build the cache below; `notebooks/colab_setup.ipynb` runs it when the cache is not on Drive yet.
 
 | Archive | Size | Content |
 |---|---|---|
@@ -186,13 +186,35 @@ fly would make PNG decoding, not the GPU, the bottleneck of ESPCN training. Deco
 training set once takes 1,440 × 174 ms ≈ 4.2 min on one core (≈ 2 min on two), and validation
 another ≈ 0.7 min.
 
-**Decision:** no persistent cache. At start-up, the dataset (#3) decodes every frame of its
-split once, in parallel, into memory: uint8 LR and HR RGB plus float16 log-normalised LR depth,
-16.9 GB for the training set and 2.8 GB for validation. Random patches are then cut from
-memory. This needs a runtime with roughly 24 GB of RAM or more (check with `free -g`). If RAM is short,
-the same arrays are written once per session to `/content/cache` as `.npy` files and opened
-with `np.load(..., mmap_mode="r")`. A cache on Drive is not an option: it would not fit in the
-15 GB of a free Google Drive, and copying it back would not be faster than decoding.
+**Decision:** decode once, keep the decoded arrays on Google Drive. Decoding on every
+session would cost several minutes and a large-RAM runtime, while copying ready arrays from
+Drive needs neither. [`src/gamesr/cache.py`](../src/gamesr/cache.py) writes one `.npy` file per
+array and split:
+
+```bash
+python -m gamesr.cache --data data --out cache    # Colab: --data /content/data --out /content/cache
+```
+
+| Array | dtype | train | val | test |
+|---|---|---|---|---|
+| `lr_rgb` (N, 720, 960, 3) | uint8 | 3.0 GB | 0.5 GB | 0.5 GB |
+| `hr_rgb` (N, 1440, 1920, 3) | uint8 | 11.9 GB | 2.0 GB | 2.0 GB |
+| `lr_depth` (N, 720, 960), metres | float16 | 2.0 GB | 0.3 GB | 0.3 GB |
+| `hr_depth` (N, 1440, 1920), metres | float16 | - | 1.3 GB | 1.3 GB |
+| `hr_seg` (N, 1440, 1920), CARLA ids | uint8 | - | 0.7 GB | 0.7 GB |
+| **total** | | **16.9 GB** | **4.8 GB** | **4.8 GB** |
+
+Each split folder also holds `frames.csv` (row order and frame ids) and `manifest.json`,
+written last so that an interrupted build or upload never looks complete. float16 keeps depth
+to 0.05 % relative precision, below the 0.1 % LR/HR depth mismatch. `hr_depth` and `hr_seg`
+are only stored for val and test, where the evaluation and failure analysis need them at the
+output resolution.
+
+`colab_setup.ipynb` copies the cache from `MyDrive/game-sr/cache` to `/content/cache` at the
+start of every session; the first session downloads, builds and uploads it instead.
+`gamesr.cache.load_split(cache_dir, split)` opens the arrays with `np.load(mmap_mode="r")`, so
+patches are read from disk on demand and the training set does not have to fit in RAM.
+Delete `MyDrive/game-sr/cache` when the project is over.
 
 ## Interface contract
 

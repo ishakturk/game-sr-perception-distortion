@@ -1,23 +1,8 @@
-import json
-
 import numpy as np
 import pytest
 from PIL import Image
 
 from gamesr import data as D
-
-
-def _write_frame(seq_dir, stem, size_lr=(8, 6)):
-    """Write the 8 files of one frame with tiny images (layout as in GameIR-SR)."""
-    for res, scale in (("720p", 1), ("1440p", 2)):
-        w, h = size_lr[0] * scale, size_lr[1] * scale
-        out = seq_dir / res
-        out.mkdir(parents=True, exist_ok=True)
-        for m in D.MODALITIES:
-            Image.fromarray(np.zeros((h, w, 4), np.uint8)).save(out / f"{stem}.{m}.png")
-        (out / f"{stem}.json").write_text(json.dumps(
-            {"extrinsic_matrix": np.eye(4).tolist(),
-             "intrinsic_matrix": [[w / 2, 0, w / 2, 0], [0, w / 2, h / 2, 0], [0, 0, 0, 1]]}))
 
 
 def test_split_of_town():
@@ -28,11 +13,11 @@ def test_split_of_town():
         D.split_of_town("Town10")
 
 
-def test_scan_frames_finds_layout(tmp_path):
+def test_scan_frames_finds_layout(tmp_path, write_frame):
     root = tmp_path / "mini_dataset" / "test" / "GameIR-SR" / "GameIR-SR"
-    _write_frame(root / "dynamic_town05" / "04", "00000010")
-    _write_frame(root / "dynamic_town05" / "04", "00000000")
-    _write_frame(root / "static_town07" / "12", "00000000")
+    write_frame(root / "dynamic_town05" / "04", "00000010")
+    write_frame(root / "dynamic_town05" / "04", "00000000")
+    write_frame(root / "static_town07" / "12", "00000000")
     (root / "static_town07" / "notes.txt").write_text("not a sequence")
 
     frames = D.scan_frames(tmp_path)
@@ -80,8 +65,8 @@ def test_decode_seg_uses_red_channel():
     np.testing.assert_array_equal(D.decode_seg(rgba), [[6, 8], [7, 11]])
 
 
-def test_read_camera(tmp_path):
-    _write_frame(tmp_path / "dynamic_town01" / "00", "00000000")
+def test_read_camera(tmp_path, write_frame):
+    write_frame(tmp_path / "dynamic_town01" / "00", "00000000")
     frame = D.scan_frames(tmp_path)[0]
     cam = D.read_camera(frame.path("hr", "json"))
     assert cam["extrinsic"].shape == (4, 4) and cam["intrinsic"].shape == (3, 4)
