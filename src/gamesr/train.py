@@ -12,9 +12,13 @@ A run writes to ``<runs>/<method>/seed<k>/``:
 
 ``last.pt``       full training state (model, optimiser, scheduler, history), rewritten every
                   ``train.ckpt_every`` iterations. Re-running the same command resumes from it.
-``best.pt``       weights with the best validation (Town07) PSNR; ``gamesr.models.load_model``.
-``history.json``  training loss every ``train.log_every`` iterations and validation loss/PSNR
-                  every ``train.val_every`` iterations (learning curves).
+``best.pt``       weights with the best validation (Town07) score: PSNR-Y, or LPIPS with
+                  ``train.select: lpips``; ``gamesr.models.load_model``.
+``history.json``  training loss (and each term) every ``train.log_every`` iterations and
+                  validation L1/PSNR-Y (and LPIPS with ``train.val_lpips``) every
+                  ``train.val_every`` iterations (learning curves). The validation loss is
+                  L1 for every run: VGG features of 240 full frames would cost more than
+                  the training between two validations.
 ``config.yaml``   the resolved config.
 ``RUNNING``       lock file while a process trains the run (a second process on the same
                   machine refuses to start; a lock left by a dead Colab runtime is ignored).
@@ -56,11 +60,12 @@ DEFAULTS = {
     "method": None,
     "model": {"inputs": "rgb", "activation": "tanh"},
     "loss": {"l1": 1.0},
+    "loss_options": {},
     "data": {"lr_patch": 96, "batch_size": 16, "patches_per_frame": 16, "hflip": True,
              "depth_norm": "log", "num_workers": 4},
     "optim": {"lr": 1.0e-3, "min_lr": 1.0e-5, "betas": [0.9, 0.999], "weight_decay": 0.0},
     "train": {"iterations": 30000, "val_every": 1000, "ckpt_every": 1000, "log_every": 100,
-              "deterministic": True},
+              "deterministic": True, "select": "psnr", "val_lpips": False},
 }
 
 
@@ -105,6 +110,10 @@ def load_config(path: str | Path | None = None, overrides: list[str] | dict | No
         node[leaf] = yaml.load(value, Loader=_Loader)
     if not cfg.get("method"):
         raise ValueError("config needs a 'method' name (used for run, checkpoint and output folders)")
+    if cfg["train"]["select"] not in SELECT:
+        raise ValueError(f"train.select must be one of {sorted(SELECT)}")
+    if cfg["train"]["select"] == "lpips" and not cfg["train"]["val_lpips"]:
+        raise ValueError("train.select: lpips needs train.val_lpips: true")
     return cfg
 
 
@@ -126,17 +135,49 @@ def psnr_y(pred: torch.Tensor, target: torch.Tensor, border: int = SCALE) -> tor
     return 10 * torch.log10(1 / mse.clamp_min(1e-12))
 
 
+def lpips_net(device: str | torch.device = "cpu"):
+    """LPIPS with AlexNet features (Zhang et al. 2018), the perceptual metric of the study."""
+    import lpips
+
+    return lpips.LPIPS(net="alex", verbose=False).to(device).eval()
+
+
+def prefetch_weights(cfg: dict) -> None:
+    """Download the pretrained weights a config needs once, before parallel runs start."""
+    if "vgg" in cfg["loss"]:
+        CompositeLoss({"vgg": 1.0}, cfg.get("loss_options"))
+    if cfg["train"]["val_lpips"]:
+        lpips_net()
+
+
 @torch.no_grad()
-def validate(model, loader, loss_fn, device) -> dict:
+def validate(model, loader, loss_fn, device, lpips_fn=None) -> dict:
+    """Mean over full validation frames of the training loss (and its terms), PSNR-Y and, with
+    ``lpips_fn``, LPIPS on the 8-bit prediction with inputs mapped to [-1, 1]."""
     model.eval()
-    losses, psnrs = [], []
+    totals, parts, psnrs, lpipss = [], {}, [], []
     for batch in loader:
         hr = batch["hr"].to(device, non_blocking=True)
         pred = model(batch["lr"].to(device, non_blocking=True))
-        losses.append(loss_fn(pred, hr)[0].reshape(1))
+        total, terms = loss_fn(pred, hr)
+        totals.append(total.reshape(1))
+        for k, v in terms.items():
+            parts.setdefault(k, []).append(v.reshape(1))
         psnrs.append(psnr_y(pred, hr))
+        if lpips_fn is not None:
+            q = (pred.clamp(0, 1) * 255).round() / 255
+            lpipss.append(lpips_fn(q * 2 - 1, hr * 2 - 1).flatten())
     model.train()
-    return {"val_loss": float(torch.cat(losses).mean()), "val_psnr_y": float(torch.cat(psnrs).mean())}
+    out = {"val_loss": float(torch.cat(totals).mean()), "val_psnr_y": float(torch.cat(psnrs).mean())}
+    if len(parts) > 1:
+        out.update({f"val_{k}": float(torch.cat(v).mean()) for k, v in parts.items()})
+    if lpipss:
+        out["val_lpips"] = float(torch.cat(lpipss).mean())
+    return out
+
+
+# Checkpoint selection on the validation town: higher score is better.
+SELECT = {"psnr": lambda val: val["val_psnr_y"], "lpips": lambda val: -val["val_lpips"]}
 
 
 # --- Checkpoints -------------------------------------------------------------------------
@@ -155,6 +196,23 @@ def _write_json(obj, path: Path) -> None:
 
 def run_dir_for(runs_root: str | Path, method: str, seed: int) -> Path:
     return Path(runs_root) / method / f"seed{seed}"
+
+
+def score_checkpoint(path: str | Path, cache_dir: str | Path | None = None,
+                     device: str | None = None, lpips_fn=None) -> dict:
+    """Town07 PSNR-Y and LPIPS of a checkpoint (``best.pt`` or committed), e.g. to compare the
+    λ sweep with the L1 model on one footing. Validation town only: Town05 is never scored here."""
+    from .models import load_model
+
+    device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    model, meta = load_model(path, device)
+    ds = D.FrameDataset(cache_dir, "val", use_depth=model.in_channels == 4,
+                        depth_norm=meta["config"]["data"]["depth_norm"])
+    loader = DataLoader(ds, batch_size=1, num_workers=2, pin_memory=device.type == "cuda")
+    val = validate(model, loader, CompositeLoss({"l1": 1.0}).to(device), device,
+                   lpips_fn if lpips_fn is not None else lpips_net(device))
+    return {"method": meta["method"], "seed": meta["seed"], "iteration": meta["iteration"],
+            "val_psnr_y": val["val_psnr_y"], "val_lpips": val["val_lpips"], "val_l1": val["val_loss"]}
 
 
 def export(run_dir: str | Path, repo: str | Path = REPO) -> tuple[Path, Path]:
@@ -215,14 +273,17 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
 
     set_seed(seed, deterministic=T["deterministic"])
     model = build_espcn(**cfg["model"]).to(device)
-    loss_fn = CompositeLoss(cfg["loss"]).to(device)
+    loss_fn = CompositeLoss(cfg["loss"], cfg.get("loss_options")).to(device)
+    val_loss_fn = CompositeLoss({"l1": 1.0}).to(device)
+    lpips_fn = lpips_net(device) if T["val_lpips"] else None
+    score = SELECT[T["select"]]
     O = cfg["optim"]
     opt = torch.optim.Adam(model.parameters(), lr=O["lr"], betas=tuple(O["betas"]),
                            weight_decay=O["weight_decay"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=T["iterations"], eta_min=O["min_lr"])
 
     it = 0
-    best = {"iteration": 0, "val_psnr_y": -math.inf}
+    best = {"iteration": 0, "score": -math.inf, "select": T["select"]}
     history = {"method": cfg["method"], "seed": seed, "params": count_parameters(model),
                "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
                "torch": torch.__version__, "config": cfg, "train": [], "val": []}
@@ -233,6 +294,7 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
         opt.load_state_dict(state["optimizer"])
         sched.load_state_dict(state["scheduler"])
         it, best, history = state["iteration"], state["best"], state["history"]
+        best.setdefault("score", best.get("val_psnr_y", -math.inf))  # runs started before #8
         print(f"[{cfg['method']} seed {seed}] resuming at iteration {it}", flush=True)
 
     def save_last():
@@ -256,7 +318,7 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
             raise ValueError(f"batch size {bs} is larger than the training set ({len(train_ds)} patches)")
 
         model.train()
-        loss_sum, n_window, data_s = 0.0, 0, 0.0
+        loss_sum, parts_sum, n_window, data_s = 0.0, {}, 0, 0.0
         window_start = time.perf_counter()
         while it < stop_at:
             epoch, start = divmod(it, steps_per_epoch)
@@ -269,13 +331,15 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
                 data_s += time.perf_counter() - fetch_start
                 lr_t = batch["lr"].to(device, non_blocking=True)
                 hr_t = batch["hr"].to(device, non_blocking=True)
-                loss, _ = loss_fn(model(lr_t), hr_t)
+                loss, parts = loss_fn(model(lr_t), hr_t)
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 opt.step()
                 sched.step()
                 it += 1
                 loss_sum = loss_sum + loss.detach()
+                for k, v in parts.items():
+                    parts_sum[k] = parts_sum.get(k, 0.0) + v
                 n_window += 1
 
                 if it % T["log_every"] == 0 or it == T["iterations"]:
@@ -283,27 +347,31 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
                     entry = {"iteration": it, "epoch": epoch, "lr": sched.get_last_lr()[0],
                              "loss": float(loss_sum) / n_window, "s_per_iter": elapsed / n_window,
                              "data_s_per_iter": data_s / n_window}
+                    if len(parts_sum) > 1:
+                        entry.update({f"loss_{k}": float(v) / n_window for k, v in parts_sum.items()})
                     history["train"].append(entry)
                     print(f"[{cfg['method']} seed {seed}] it {it}/{T['iterations']} "
                           f"loss {entry['loss']:.4f} lr {entry['lr']:.2e} "
                           f"{entry['s_per_iter'] * 1000:.1f} ms/it (data {entry['data_s_per_iter'] * 1000:.1f})",
                           flush=True)
-                    loss_sum, n_window, data_s = 0.0, 0, 0.0
+                    loss_sum, parts_sum, n_window, data_s = 0.0, {}, 0, 0.0
 
                 if it % T["val_every"] == 0 or it == T["iterations"]:
                     t0 = time.perf_counter()
-                    val = validate(model, val_loader, loss_fn, device)
+                    val = validate(model, val_loader, val_loss_fn, device, lpips_fn)
                     val.update(iteration=it, seconds=time.perf_counter() - t0)
                     history["val"].append(val)
-                    improved = val["val_psnr_y"] > best["val_psnr_y"]
+                    improved = score(val) > best["score"]
                     if improved:
-                        best = {"iteration": it, "val_psnr_y": val["val_psnr_y"]}
+                        metrics = {k: v for k, v in val.items() if k.startswith("val_")}
+                        best = {"iteration": it, "score": score(val), "select": T["select"], **metrics}
                         _atomic_save({"method": cfg["method"], "seed": seed, "iteration": it,
-                                      "val_psnr_y": val["val_psnr_y"], "config": cfg,
+                                      "select": T["select"], **metrics, "config": cfg,
                                       "model": {k: v.detach().cpu() for k, v in model.state_dict().items()}},
                                      run_dir / "best.pt")
+                    lp = f" LPIPS {val['val_lpips']:.4f}" if "val_lpips" in val else ""
                     print(f"[{cfg['method']} seed {seed}] val it {it}: loss {val['val_loss']:.4f} "
-                          f"PSNR-Y {val['val_psnr_y']:.3f} dB{' (best)' if improved else ''} "
+                          f"PSNR-Y {val['val_psnr_y']:.3f} dB{lp}{' (best)' if improved else ''} "
                           f"[{val['seconds']:.1f} s]", flush=True)
 
                 if it % T["ckpt_every"] == 0 or it == stop_at:
@@ -319,8 +387,9 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
     if it < T["iterations"]:
         print(f"[{cfg['method']} seed {seed}] stopped at iteration {it}; run again to resume", flush=True)
         return run_dir
-    print(f"[{cfg['method']} seed {seed}] done: best PSNR-Y {best['val_psnr_y']:.3f} dB "
-          f"at iteration {best['iteration']}", flush=True)
+    lp = f", LPIPS {best['val_lpips']:.4f}" if "val_lpips" in best else ""
+    print(f"[{cfg['method']} seed {seed}] done: best by {best.get('select', 'psnr')} at iteration "
+          f"{best['iteration']} (PSNR-Y {best['val_psnr_y']:.3f} dB{lp})", flush=True)
     if export_to is not None:
         for path in export(run_dir, export_to):
             print("exported", path, flush=True)
