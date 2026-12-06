@@ -40,7 +40,7 @@ other person's module is fine, but mention it in the PR and ask for their review
 
 | Owner | Files |
 |---|---|
-| @ishakturk (data and training) | `src/gamesr/data.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
+| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
 | @Burakcanoztolan (metrics and evaluation) | `src/gamesr/metrics.py`, `baselines.py`, `timing.py`, `evaluate.py`, `analysis.py` |
 | Shared | `src/gamesr/utils.py`, `tests/`, `README.md`, `deliverables/` |
 

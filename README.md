@@ -65,6 +65,7 @@ configs/         experiment configurations
 splits/          committed train/val/test frame lists
 tests/           pytest unit tests
 notebooks/       Colab setup and exploration notebooks (English)
+docs/            technical notes, e.g. data format
 results/         result tables and figures (committed)
 checkpoints/     small trained weights (committed)
 deliverables/    course deliverables (in Turkish): notebook, report, slides
@@ -84,8 +85,8 @@ pip install -e .
 pytest
 ```
 
-Data download and preparation instructions will be added in
-[#2](https://github.com/ishakturk/game-sr-perception-distortion/issues/2).
+The dataset layout, file formats and download command are documented in
+[`docs/data.md`](docs/data.md).
 
 ## Team
 
