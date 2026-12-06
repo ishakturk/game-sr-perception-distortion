@@ -224,14 +224,19 @@ def parse_frame_id(frame_id: str) -> dict[str, str]:
             "split": split_of_town(town)}
 
 
-_OPEN_SPLITS: dict[tuple[str, str], tuple[dict, dict[str, int]]] = {}
+_OPEN_SPLITS: dict[tuple, tuple[dict, dict[str, int]]] = {}
 
 
 def _open_split(cache_dir: Path, split: str) -> tuple[dict, dict[str, int]]:
     from . import cache
 
-    key = (str(cache_dir), split)
+    # The manifest is rewritten whenever a split is rebuilt, so its mtime is part of the key:
+    # a cache rebuilt in the same kernel is reopened instead of served from the old memmaps.
+    manifest = cache_dir / split / "manifest.json"
+    key = (str(cache_dir), split, manifest.stat().st_mtime_ns if manifest.is_file() else None)
     if key not in _OPEN_SPLITS:
+        for old in [k for k in _OPEN_SPLITS if k[:2] == key[:2]]:
+            del _OPEN_SPLITS[old]
         arrays = cache.load_split(cache_dir, split)
         _OPEN_SPLITS[key] = (arrays, {f: i for i, f in enumerate(arrays["frame_ids"])})
     return _OPEN_SPLITS[key]

@@ -1,4 +1,5 @@
 import pickle
+import sys
 
 import numpy as np
 import pytest
@@ -72,6 +73,22 @@ def test_load_pair_matches_contract(cache):
 def test_load_pair_train_frame_has_no_seg(cache):
     pair = D.load_pair(TRAIN_IDS[0], cache[0])
     assert pair["seg"] is None and pair["hr_depth"] is None and pair["lr"] is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot delete memory-mapped files")
+def test_load_pair_sees_a_rebuilt_cache(tmp_path, make_cache):
+    import os
+    import shutil
+
+    ids = VAL_IDS[:1]
+    rgb = np.zeros((1, 4, 6, 3), np.uint8)
+    make_cache(tmp_path, "val", ids, rgb, np.ones((1, 4, 6)))
+    assert D.load_pair(ids[0], tmp_path)["lr"].max() == 0
+    shutil.rmtree(tmp_path / "val")
+    make_cache(tmp_path, "val", ids, rgb + 7, np.ones((1, 4, 6)))
+    manifest = tmp_path / "val" / "manifest.json"
+    os.utime(manifest, ns=(manifest.stat().st_atime_ns, manifest.stat().st_mtime_ns + 10**9))
+    assert D.load_pair(ids[0], tmp_path)["lr"].max() == 7
 
 
 def test_load_pair_unknown_frame(cache):
