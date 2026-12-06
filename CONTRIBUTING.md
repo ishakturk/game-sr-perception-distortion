@@ -40,7 +40,7 @@ other person's module is fine, but mention it in the PR and ask for their review
 
 | Owner | Files |
 |---|---|
-| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `cache.py`, `splits.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
+| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `cache.py`, `splits.py`, `models.py`, `losses.py`, `train.py`, `predict.py`, `configs/`, `splits/` |
 | @Burakcanoztolan (metrics and evaluation) | `src/gamesr/metrics.py`, `baselines.py`, `timing.py`, `evaluate.py`, `analysis.py` |
 | Shared | `src/gamesr/utils.py`, `tests/`, `README.md`, `deliverables/` |
 
@@ -97,8 +97,9 @@ the Google account running the notebook, so nothing has to be shared:
 Never paste a token into a notebook cell, a commit or an issue.
 
 **Sharing between us goes through GitHub, not Drive.** Checkpoints are small (ESPCN is
-~100 KB), so @ishakturk commits them and @Burakcanoztolan evaluates them directly; large
-prediction images are never exchanged. The decoded dataset cache (~27 GB, ~10 GB for
+~100 KB), so @ishakturk commits them and @Burakcanoztolan evaluates them directly
+(`python -m gamesr.predict`, see [docs/training.md](docs/training.md)); large prediction
+images are never exchanged. The decoded dataset cache (~27 GB, ~10 GB for
 validation and test only) is built by `colab_setup.ipynb` in the first session on each
 person's own Drive; set `CACHE_SPLITS` to the splits you need.
 
