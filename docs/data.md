@@ -216,6 +216,19 @@ start of every session; the first session downloads, builds and uploads it inste
 patches are read from disk on demand and the training set does not have to fit in RAM.
 Delete `MyDrive/game-sr/cache` when the project is over.
 
+First session on a Colab L4 runtime (`colab_setup.ipynb`, all three splits):
+
+| Step | Time |
+|---|---|
+| download 12.8 GB from Hugging Face (17-400 MB/s) | 183 s |
+| extract the 5 tars | 34 s |
+| build the cache: train / val / test | 56 s / 21 s / 22 s |
+| upload to Drive: train / val / test (~175 MB/s) | 90 s / 26 s / 27 s |
+| **total** | **≈ 7.7 min** |
+
+Cache on disk: 16.9 GB (train), 4.8 GB (val), 4.8 GB (test). Peak local disk use was 62 GB of
+236 GB. Later sessions skip everything but copying the cache back from Drive.
+
 ## Interface contract
 
 The contract in [CONTRIBUTING.md](../CONTRIBUTING.md#interface-contract) is confirmed as
