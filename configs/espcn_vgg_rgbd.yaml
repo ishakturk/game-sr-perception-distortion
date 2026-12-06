@@ -1,0 +1,7 @@
+# ESPCN trained with L1 + λ·VGG on RGB + log-normalised depth (issue #8). Seeds 0, 1, 2.
+# Identical to espcn_vgg_rgb except for the input.
+base: espcn_vgg_rgb.yaml
+method: espcn_vgg_rgbd
+
+model:
+  inputs: rgbd
