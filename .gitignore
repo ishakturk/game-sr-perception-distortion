@@ -1,5 +1,6 @@
 # Data and generated images (never commit)
 data/
+cache/
 outputs/
 *.tar
 *.npy

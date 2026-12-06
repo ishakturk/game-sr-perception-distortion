@@ -40,7 +40,7 @@ other person's module is fine, but mention it in the PR and ask for their review
 
 | Owner | Files |
 |---|---|
-| @ishakturk (data and training) | `src/gamesr/data.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
+| @ishakturk (data and training) | `src/gamesr/data.py`, `download.py`, `cache.py`, `models.py`, `losses.py`, `train.py`, `configs/`, `splits/` |
 | @Burakcanoztolan (metrics and evaluation) | `src/gamesr/metrics.py`, `baselines.py`, `timing.py`, `evaluate.py`, `analysis.py` |
 | Shared | `src/gamesr/utils.py`, `tests/`, `README.md`, `deliverables/` |
 
@@ -58,9 +58,10 @@ Predictions: outputs/<method>/<seed>/<frame_id>.png  # 1920x1440 RGB, written by
                                                        # training/baselines, read by evaluation
 ```
 
-The exact depth encoding and G-buffer resolutions are confirmed in issue #2; until then
-the shapes above are the target. Change the contract only through a PR that both of us
-approve.
+Confirmed on the real data in issue #2 (see [docs/data.md](docs/data.md)): depth is
+decoded from the native LR depth file, `seg` holds CARLA 0.9.14+ ids
+(`gamesr.data.SEG_CLASSES`; pole 6, traffic light 7, traffic sign 8). Change the contract only
+through a PR that both of us approve.
 
 ## Colab workflow
 
@@ -79,7 +80,7 @@ GitHub.
 | Where | What | Lifetime |
 |---|---|---|
 | `/content/data` (local disk) | raw dataset, re-downloaded each session (a few minutes) | session |
-| `/content/cache` (local disk) | preprocessed cache, copied from Drive | session |
+| `/content/cache` (local disk) | decoded dataset cache, copied from Drive each session | session |
 | `MyDrive/game-sr/` (your Drive) | cache, checkpoints, logs, results | permanent |
 | GitHub | code, configs, splits, **small** checkpoints, result CSVs/figures | permanent, shared |
 
@@ -96,9 +97,9 @@ Never paste a token into a notebook cell, a commit or an issue.
 
 **Sharing between us goes through GitHub, not Drive.** Checkpoints are small (ESPCN is
 ~100 KB), so @ishakturk commits them and @Burakcanoztolan evaluates them directly; large
-prediction images are never exchanged. If one of us builds the preprocessed cache, the
-other can rebuild it from the same script in a few minutes, or the owner can share that
-single Drive folder (the other adds a shortcut to their own *My Drive*).
+prediction images are never exchanged. The decoded dataset cache (~27 GB, ~10 GB for
+validation and test only) is built by `colab_setup.ipynb` in the first session on each
+person's own Drive; set `CACHE_SPLITS` to the splits you need.
 
 ## Experimental hygiene
 
