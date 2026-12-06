@@ -36,3 +36,33 @@ def _write_frame(seq_dir, stem, size_lr=(8, 6), seed=0):
 @pytest.fixture
 def write_frame():
     return _write_frame
+
+
+def _make_cache(cache_dir, split, frame_ids, lr_rgb, lr_depth, hr_rgb=None, hr_depth=None, hr_seg=None):
+    """Write a cache split directly from arrays (same format as ``gamesr.cache``).
+
+    By default HR is LR upsampled by pixel repetition, so aligned crops match exactly.
+    """
+    split_dir = cache_dir / split
+    split_dir.mkdir(parents=True)
+    if hr_rgb is None:
+        hr_rgb = lr_rgb.repeat(2, axis=1).repeat(2, axis=2)
+    arrays = {"lr_rgb": lr_rgb, "hr_rgb": hr_rgb, "lr_depth": lr_depth.astype(np.float16)}
+    if split != "train":
+        arrays["hr_depth"] = (hr_depth if hr_depth is not None
+                              else lr_depth.repeat(2, axis=1).repeat(2, axis=2)).astype(np.float16)
+        arrays["hr_seg"] = (hr_seg if hr_seg is not None
+                            else np.zeros(hr_rgb.shape[:3], np.uint8))
+    for name, a in arrays.items():
+        np.save(split_dir / f"{name}.npy", a)
+    rows = [D.parse_frame_id(f) for f in frame_ids]
+    lines = ["frame_id,kind,town,sequence,stem"]
+    lines += [f"{f},{r['kind']},{r['town']},{r['sequence']},{r['stem']}" for f, r in zip(frame_ids, rows)]
+    (split_dir / "frames.csv").write_text("\n".join(lines) + "\n")
+    (split_dir / "manifest.json").write_text(json.dumps({"version": 1, "split": split}))
+    return arrays
+
+
+@pytest.fixture
+def make_cache():
+    return _make_cache

@@ -17,6 +17,9 @@ Layout of the extracted GameIR-SR mini archives (see ``docs/data.md``)::
 Depth and segmentation follow CARLA's conventions (segmentation ids of CARLA 0.9.14+),
 verified on the real data in issue #2 (``notebooks/01_data_exploration.ipynb``,
 ``docs/data.md``). LR is rendered independently of HR, not downscaled from it.
+
+Training and evaluation read the decoded cache (``gamesr.cache``) through :func:`load_pair`,
+:class:`PatchDataset` and :class:`FrameDataset` (issue #3).
 """
 
 from __future__ import annotations
@@ -167,3 +170,182 @@ def read_camera(path: str | Path) -> dict[str, np.ndarray]:
     raw = json.loads(Path(path).read_text())
     return {"extrinsic": np.asarray(raw["extrinsic_matrix"], dtype=np.float64),
             "intrinsic": np.asarray(raw["intrinsic_matrix"], dtype=np.float64)}
+
+
+# --- Network input, load_pair and PyTorch datasets (issue #3) ---------------------------
+#
+# Training and evaluation read the decoded cache (``gamesr.cache``), not the PNGs. The
+# datasets return numpy arrays: ``torch.utils.data.DataLoader`` turns them into tensors.
+
+DEPTH_NORMS = ("log", "linear")
+
+
+def normalize_depth(depth_m: np.ndarray, mode: str = "log", d_max: float = DEPTH_FAR_M) -> np.ndarray:
+    """Depth in metres -> float32 in [0, 1] with one global ``d_max`` (never per image).
+
+    ``log``:    log(1 + d) / log(1 + d_max)   (the network input of the proposal)
+    ``linear``: d / d_max                     (ablation, #12)
+    """
+    d = np.clip(np.asarray(depth_m, dtype=np.float32), 0.0, d_max)
+    if mode == "log":
+        return np.log1p(d) / np.float32(np.log1p(d_max))
+    if mode == "linear":
+        return d / np.float32(d_max)
+    raise ValueError(f"unknown depth normalisation {mode!r}; use one of {DEPTH_NORMS}")
+
+
+def network_input(lr_rgb: np.ndarray, lr_depth: np.ndarray | None = None,
+                  depth_norm: str = "log") -> np.ndarray:
+    """uint8 RGB (H, W, 3) [+ depth in metres (H, W)] -> float32 (C, H, W), C = 3 or 4."""
+    x = np.asarray(lr_rgb, dtype=np.float32).transpose(2, 0, 1) / 255.0
+    if lr_depth is None:
+        return np.ascontiguousarray(x)
+    return np.concatenate([x, normalize_depth(lr_depth, depth_norm)[None]], axis=0)
+
+
+def default_cache_dir() -> Path:
+    """``$GAMESR_CACHE`` if set, else ``/content/cache`` on Colab, else ``<repo>/cache``."""
+    import os
+
+    if os.environ.get("GAMESR_CACHE"):
+        return Path(os.environ["GAMESR_CACHE"])
+    colab = Path("/content/cache")
+    return colab if colab.is_dir() else Path(__file__).resolve().parents[2] / "cache"
+
+
+def parse_frame_id(frame_id: str) -> dict[str, str]:
+    """``"dynamic_town05_04_00000010"`` -> kind, town (``"Town05"``), sequence, stem, split."""
+    kind, town, sequence, stem = frame_id.split("_")
+    match = re.fullmatch(r"town(\d+)", town)
+    if kind not in ("dynamic", "static") or not match:
+        raise ValueError(f"not a frame id: {frame_id!r}")
+    town = town_name(match.group(1))
+    return {"kind": kind, "town": town, "sequence": sequence, "stem": stem,
+            "split": split_of_town(town)}
+
+
+_OPEN_SPLITS: dict[tuple[str, str], tuple[dict, dict[str, int]]] = {}
+
+
+def _open_split(cache_dir: Path, split: str) -> tuple[dict, dict[str, int]]:
+    from . import cache
+
+    key = (str(cache_dir), split)
+    if key not in _OPEN_SPLITS:
+        arrays = cache.load_split(cache_dir, split)
+        _OPEN_SPLITS[key] = (arrays, {f: i for i, f in enumerate(arrays["frame_ids"])})
+    return _OPEN_SPLITS[key]
+
+
+def load_pair(frame_id: str, cache_dir: str | Path | None = None) -> dict:
+    """The interface contract of ``CONTRIBUTING.md``.
+
+    Returns ``lr`` uint8 (720, 960, 3), ``hr`` uint8 (1440, 1920, 3), ``depth`` float32
+    (720, 960) in metres and ``seg`` (1440, 1920) CARLA 0.9.14+ ids, plus ``hr_depth``
+    float32 (1440, 1920). ``seg`` and ``hr_depth`` are only cached for val and test frames;
+    they are ``None`` for training frames.
+    """
+    split = parse_frame_id(frame_id)["split"]
+    arrays, index = _open_split(Path(cache_dir) if cache_dir else default_cache_dir(), split)
+    if frame_id not in index:
+        raise KeyError(f"{frame_id} is not in the {split} cache")
+    i = index[frame_id]
+
+    def get(name, dtype):
+        return np.asarray(arrays[name][i], dtype=dtype) if name in arrays else None
+
+    return {"frame_id": frame_id, "lr": get("lr_rgb", np.uint8), "hr": get("hr_rgb", np.uint8),
+            "depth": get("lr_depth", np.float32), "seg": get("hr_seg", np.uint8),
+            "hr_depth": get("hr_depth", np.float32)}
+
+
+class _CachedSplit:
+    """Opens the memory-mapped cache lazily, so DataLoader workers do not pickle the arrays."""
+
+    def __init__(self, cache_dir: str | Path | None, split: str):
+        self.cache_dir = Path(cache_dir) if cache_dir else default_cache_dir()
+        self.split = split
+        self._arrays = None
+
+    @property
+    def arrays(self) -> dict:
+        if self._arrays is None:
+            from . import cache
+
+            self._arrays = cache.load_split(self.cache_dir, self.split)
+        return self._arrays
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_arrays"] = None
+        return state
+
+    @property
+    def frame_ids(self) -> list[str]:
+        return self.arrays["frame_ids"]
+
+
+class PatchDataset(_CachedSplit):
+    """Random aligned LR/HR patches for training.
+
+    Item ``idx`` crops frame ``idx % n_frames``; one epoch visits every frame
+    ``patches_per_frame`` times. Crops and flips come from ``(seed, epoch, idx)``, so they do
+    not depend on the number of DataLoader workers; call :meth:`set_epoch` before each epoch
+    (keep ``persistent_workers=False`` so workers see the new epoch).
+
+    Item: ``lr`` float32 (C, p, p) in [0, 1] with C = 3, or 4 with ``use_depth``;
+    ``hr`` float32 (3, s·p, s·p); ``index`` (frame row in the cache).
+    """
+
+    def __init__(self, cache_dir: str | Path | None = None, split: str = "train", lr_patch: int = 96,
+                 use_depth: bool = False, depth_norm: str = "log", hflip: bool = True,
+                 patches_per_frame: int = 16, seed: int = 0, scale: int | None = None):
+        from .utils import SCALE
+
+        super().__init__(cache_dir, split)
+        if depth_norm not in DEPTH_NORMS:
+            raise ValueError(f"unknown depth normalisation {depth_norm!r}")
+        self.lr_patch, self.use_depth, self.depth_norm = lr_patch, use_depth, depth_norm
+        self.hflip, self.patches_per_frame, self.seed = hflip, patches_per_frame, seed
+        self.scale = scale or SCALE
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return len(self.frame_ids) * self.patches_per_frame
+
+    def __getitem__(self, idx: int) -> dict:
+        a, p, s = self.arrays, self.lr_patch, self.scale
+        i = idx % len(self.frame_ids)
+        rng = np.random.default_rng([self.seed, self.epoch, idx])
+        h, w = a["lr_rgb"].shape[1:3]
+        y, x = int(rng.integers(0, h - p + 1)), int(rng.integers(0, w - p + 1))
+        depth = a["lr_depth"][i, y:y + p, x:x + p] if self.use_depth else None
+        lr = network_input(a["lr_rgb"][i, y:y + p, x:x + p], depth, self.depth_norm)
+        hr = network_input(a["hr_rgb"][i, s * y:s * (y + p), s * x:s * (x + p)])
+        if self.hflip and rng.random() < 0.5:
+            lr, hr = lr[..., ::-1], hr[..., ::-1]
+        return {"lr": np.ascontiguousarray(lr), "hr": np.ascontiguousarray(hr), "index": i}
+
+
+class FrameDataset(_CachedSplit):
+    """Full frames for validation and test: ``lr`` (C, 720, 960), ``hr`` (3, 1440, 1920),
+    ``frame_id``, ``index``; same input format as :class:`PatchDataset`."""
+
+    def __init__(self, cache_dir: str | Path | None = None, split: str = "val",
+                 use_depth: bool = False, depth_norm: str = "log"):
+        super().__init__(cache_dir, split)
+        if depth_norm not in DEPTH_NORMS:
+            raise ValueError(f"unknown depth normalisation {depth_norm!r}")
+        self.use_depth, self.depth_norm = use_depth, depth_norm
+
+    def __len__(self) -> int:
+        return len(self.frame_ids)
+
+    def __getitem__(self, i: int) -> dict:
+        a = self.arrays
+        depth = a["lr_depth"][i] if self.use_depth else None
+        return {"lr": network_input(a["lr_rgb"][i], depth, self.depth_norm),
+                "hr": network_input(a["hr_rgb"][i]), "frame_id": self.frame_ids[i], "index": i}
