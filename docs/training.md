@@ -36,7 +36,7 @@ python -m gamesr.train --config configs/espcn_l1_rgb.yaml --seed 0 \
 | Patches | LR 96×96 / HR 192×192, random aligned crops, horizontal flip |
 | Batch | 16 patches; an epoch visits every training frame 16 times (1,440 iterations) |
 | Optimiser | Adam (β = 0.9, 0.999), learning rate 1e-3, cosine decay to 1e-5 |
-| Iterations | 30,000 provisional; fixed after the smoke test |
+| Iterations | 30,000 (see *Iteration budget*) |
 | Validation | all 240 Town07 frames every 1,000 iterations |
 | Model selection | best validation PSNR-Y → `best.pt` |
 
@@ -54,6 +54,22 @@ training the same run on the same machine.
 On Colab, the *Training* section of `notebooks/colab_setup.ipynb` runs the smoke test,
 launches all config × seed runs in the background (several processes share the GPU),
 plots learning curves and commits the exported files.
+
+## Iteration budget
+
+Rule set before the L1 runs finished: keep 30,000 iterations unless Town07 PSNR-Y still rises
+over the last 5,000; otherwise retrain with 100,000. On an NVIDIA L4 with three runs sharing
+the GPU, one iteration takes 15.6 ms (RGB) / 14.2 ms (RGB-D), of which 1-2.5 ms is waiting
+for data; a full Town07 validation takes 11-14 s. A 30,000-iteration run takes about 15 minutes.
+
+| Run (seeds 0, 1, 2) | Best Town07 PSNR-Y, dB | Spread over iterations 25k-30k, dB |
+|---|---|---|
+| `espcn_l1_rgb` | 30.327 ± 0.005 | ≤ 0.026 |
+| `espcn_l1_rgbd` | 30.330 ± 0.001 | ≤ 0.025 |
+
+PSNR-Y gained 0.02-0.09 dB between 20k and 30k iterations and is flat afterwards, so the
+budget stays at 30,000 (the cosine schedule also brings the learning rate to its minimum).
+These validation numbers only select checkpoints; reported results come from #10.
 
 ## Committed artefacts
 
