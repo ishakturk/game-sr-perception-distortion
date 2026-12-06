@@ -1,0 +1,8 @@
+# Lanczos-3 + unsharp masking parameters, selected by `python -m gamesr.baselines grid`
+# Selection criterion (fixed before the search): lowest mean LPIPS on Town07 (val); ties: highest mean PSNR
+# Grid: sigma in [0.5, 1.0, 1.5, 2.0], amount in [0.25, 0.5, 1.0, 1.5]; full grid in results/usm_grid_town07.csv
+sigma: 0.5
+amount: 1.5
+val_lpips: 0.150177
+val_psnr: 29.9597
+n_frames: 240

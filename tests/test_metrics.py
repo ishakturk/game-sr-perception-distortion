@@ -190,3 +190,38 @@ def test_uint8_rejected(y):
 def test_compute_all_keys(y):
     pytest.importorskip("lpips")
     assert set(M.compute_all(_blur(y), y)) == {"psnr", "ssim", "sobel", "rho", "lpips"}
+
+
+def test_compute_dtype():
+    assert M.compute_dtype(None) == torch.float64
+    assert M.compute_dtype("cpu") == torch.float64
+    assert M.compute_dtype("cuda") == torch.float32
+
+
+def test_float32_path_matches_float64(y, monkeypatch):
+    """The GPU path (float32) agrees with the exact CPU path far below reported precision."""
+    pred = _blur(y)
+    ref = M.compute_all(pred, y, with_lpips=False)
+    monkeypatch.setattr(M, "compute_dtype", lambda device: torch.float32)
+    f32 = M.compute_all(pred, y, with_lpips=False)
+    assert f32["psnr"] == pytest.approx(ref["psnr"], abs=1e-3)
+    assert f32["ssim"] == pytest.approx(ref["ssim"], abs=1e-5)
+    assert f32["sobel"] == pytest.approx(ref["sobel"], rel=1e-4)
+    assert f32["rho"] == pytest.approx(ref["rho"], rel=1e-4)
+
+
+def test_mixed_numpy_and_tensor_inputs_share_a_device(y):
+    pred = _blur(y)
+    ref = M.compute_all(pred, y, with_lpips=False)
+    for p, g in ((pred, _t(y)), (_t(pred), y)):
+        out = M.compute_all(p, g, with_lpips=False)
+        for k in ref:
+            assert out[k] == pytest.approx(ref[k], rel=1e-9), k
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_numpy_pred_with_cuda_gt(y):
+    pred = _blur(y)
+    out = M.compute_all(pred, _t(y).float().cuda(), with_lpips=False)
+    ref = M.compute_all(pred, y, with_lpips=False)
+    assert out["psnr"] == pytest.approx(ref["psnr"], abs=1e-3)

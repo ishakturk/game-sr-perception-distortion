@@ -7,7 +7,8 @@ Conventions shared by every metric (they are stated once in the report, Section 
 - ``pred`` (written :math:`\\hat y`) and ``gt`` (written :math:`y`) are single RGB frames at HR
   resolution with values in [0, 1]. Accepted layouts: NumPy ``(H, W, 3)`` or torch
   ``(3, H, W)`` / ``(1, 3, H, W)``. Computation runs in PyTorch on the device of ``pred`` (so
-  evaluation can run on the GPU); NumPy inputs run on the CPU.
+  evaluation can run on the GPU); NumPy inputs run on the CPU. Precision is float64 on the
+  CPU and float32 on a GPU (:func:`compute_dtype`).
 - **Border crop.** Following the standard SR protocol, ``crop = scale`` pixels are removed from
   every side before any metric is averaged (for x2: 2 pixels). Filters (SSIM window, Sobel,
   high-pass) are applied to the full frame first, so the crop also removes their boundary
@@ -50,8 +51,18 @@ _SOBEL_X = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]])
 # --------------------------------------------------------------------------- input handling
 
 
+def compute_dtype(device) -> torch.dtype:
+    """float64 on the CPU (exact unit tests), float32 on a GPU.
+
+    Consumer GPUs and the T4/L4 run float64 at 1/32-1/64 of the float32 rate, which made a
+    full-frame evaluation ~30x slower; float32 changes PSNR/SSIM only far below the reported
+    precision.
+    """
+    return torch.float64 if torch.device(device or "cpu").type == "cpu" else torch.float32
+
+
 def to_tensor(img, device=None) -> torch.Tensor:
-    """Convert an RGB frame to a float64 tensor of shape ``(1, 3, H, W)``."""
+    """Convert an RGB frame to a tensor of shape ``(1, 3, H, W)`` (dtype: :func:`compute_dtype`)."""
     if isinstance(img, np.ndarray):
         if img.ndim != 3 or img.shape[2] != 3:
             raise ValueError(f"expected NumPy array (H, W, 3), got {img.shape}")
@@ -69,7 +80,8 @@ def to_tensor(img, device=None) -> torch.Tensor:
         raise TypeError(f"unsupported image type {type(img)}")
     if not t.is_floating_point():
         raise TypeError("images must be float in [0, 1] (convert uint8 with / 255 first)")
-    return t.to(device=device, dtype=torch.float64).unsqueeze(0)
+    device = device if device is not None else t.device
+    return t.to(device=device, dtype=compute_dtype(device)).unsqueeze(0)
 
 
 def _mask_tensor(mask, shape, device) -> torch.Tensor | None:
@@ -83,8 +95,12 @@ def _mask_tensor(mask, shape, device) -> torch.Tensor | None:
 
 
 def _prepare(pred, gt, mask):
-    """Tensors (1,3,H,W) on pred's device plus the boolean mask (H, W) or None."""
-    device = pred.device if isinstance(pred, torch.Tensor) else None
+    """Tensors (1,3,H,W) on one device plus the boolean mask (H, W) or None.
+
+    The device is ``pred``'s if it is a tensor, else ``gt``'s if that is a tensor, else the
+    CPU, so a NumPy prediction is compared with a CUDA ground truth on the GPU.
+    """
+    device = next((x.device for x in (pred, gt) if isinstance(x, torch.Tensor)), torch.device("cpu"))
     p, g = to_tensor(pred, device), to_tensor(gt, device)
     if p.shape != g.shape:
         raise ValueError(f"pred {tuple(p.shape)} and gt {tuple(g.shape)} differ in shape")
