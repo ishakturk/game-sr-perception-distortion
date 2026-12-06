@@ -30,6 +30,9 @@ energy ratio ρ, GPU inference time.
 - Timing: same GPU (NVIDIA L4) for every method, warm-up, `torch.cuda.synchronize`/CUDA
   events, batch size 1.
 - Never commit data, archives or prediction images.
+- Heavy work (download, preprocessing, training, evaluation) runs on Colab via
+  `notebooks/colab_setup.ipynb`; each person uses their own Drive and Colab Secrets.
+  Shared artefacts go through GitHub. Never write tokens into code or notebooks.
 - Branch per issue (`<number>-<slug>`), Conventional Commits, PR with `Closes #<n>`,
   reviewed by the other team member.
 
