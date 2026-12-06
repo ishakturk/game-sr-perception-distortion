@@ -4,9 +4,8 @@ Source: [LLLebin/GameIR](https://huggingface.co/datasets/LLLebin/GameIR) on Hugg
 `mini_dataset/{train,test}/GameIR-SR` (MIT licence). Frames are rendered with CARLA/UE4.
 Tracking issue: [#2](https://github.com/ishakturk/game-sr-perception-distortion/issues/2).
 
-> Rows marked **to verify** are filled from the summary printed by
-> [`notebooks/01_data_exploration.ipynb`](../notebooks/01_data_exploration.ipynb) on Colab.
-> Everything else was read from the tar and PNG headers of the archives.
+Numbers below come from [`notebooks/01_data_exploration.ipynb`](../notebooks/01_data_exploration.ipynb)
+run on Colab (statistics on 40 random frames per split, seed 0) and from the archive headers.
 
 ## Download
 
@@ -15,10 +14,11 @@ python -m gamesr.download --out data            # Colab: --out /content/data
 ```
 
 [`src/gamesr/download.py`](../src/gamesr/download.py) fetches the tars with `huggingface_hub`,
-extracts them in place, deletes them, and writes a `.extracted` marker so that repeated calls
-do nothing. `notebooks/colab_setup.ipynb` calls it at the start of every session.
+extracts them in place, deletes them, and writes a `.extracted` marker (with the download and
+extraction times) so that repeated calls do nothing. `notebooks/colab_setup.ipynb` calls it at
+the start of every session.
 
-| Archive | Size | Content (sampled) |
+| Archive | Size | Content |
 |---|---|---|
 | `train/GameIR-SR-000000.tar` | 3.00 GB | dynamic Town01-04 |
 | `train/GameIR-SR-000001.tar` | 3.00 GB | dynamic Town04, 06, **07**, 08 |
@@ -26,9 +26,8 @@ do nothing. `notebooks/colab_setup.ipynb` calls it at the start of every session
 | `train/GameIR-SR-000003.tar` | 2.30 GB | static Town06, **07**, 08 |
 | `test/GameIR-SR-000000.tar` | 1.49 GB | dynamic and static Town05 |
 
-Our validation town (Town07) is inside the official *train* archives, split over two tars,
-so all four train tars are always needed. Download and extraction time on Colab: **to verify**.
-Disk use after extraction: **to verify**.
+Our validation town (Town07) is inside the official *train* archives, split over two tars, so
+all four train tars are always needed.
 
 ## Layout
 
@@ -44,96 +43,159 @@ Disk use after extraction: **to verify**.
 |---|---|
 | `kind` | `dynamic` (moving traffic) or `static` |
 | `town` | `town01` ... `town08` |
-| `sequence` | spawn point, `00`, `01`, ... (observed up to `18`) |
+| `sequence` | spawn point, `00` ... `19` (20 per town and kind) |
 | `res` | `720p` = LR 960×720, `1440p` = HR 1920×1440 |
-| `stem` | frame number, every 10th rendered frame: `00000000`, `00000010`, ... `00000050` (6 frames per sequence in the sampled sequences) |
+| `stem` | every 10th rendered frame: `00000000`, `00000010`, ... `00000050` (6 per sequence) |
 
 Frame id used throughout the code and in `outputs/<method>/<seed>/<frame_id>.png`:
 `<kind>_town<NN>_<sequence>_<stem>`, e.g. `dynamic_town05_04_00000010`
 (`gamesr.data.Frame.frame_id`).
 
+## Frame counts
+
+8 towns × 2 kinds × 20 sequences × 6 frames = 1,920 frames, none with missing files.
+
+| Split | Towns | Sequences | Frames |
+|---|---|---|---|
+| train | Town01-04, 06, 08 | 240 | 1,440 |
+| val | Town07 | 40 | 240 |
+| test | Town05 | 40 | 240 |
+
+Each town has 120 dynamic and 120 static frames.
+
 ## Files per frame
 
-Every frame has all three modalities **at both resolutions**, so depth exists natively at the
-render (LR) resolution and nothing has to be downsampled.
+Every frame has all three modalities **at both resolutions**; depth therefore exists natively
+at the render (LR) resolution and nothing has to be downsampled.
 
 | File | Format | Typical size (HR / LR) | Decoding |
 |---|---|---|---|
 | `rgb.png` | 8-bit RGBA PNG | 3.3-4.1 MB / 0.9-1.0 MB | drop alpha |
-| `depth.png` | 8-bit RGBA PNG | 1.0 MB / 0.36 MB | CARLA 24-bit depth, see below |
-| `seg.png` | 8-bit RGBA PNG | 0.1 MB / 0.05 MB | CARLA class id in red, see below |
+| `depth.png` | 8-bit RGBA PNG, alpha 255 | 1.0 MB / 0.36 MB | CARLA 24-bit depth, see below |
+| `seg.png` | 8-bit RGBA PNG, G = B = 0 | 0.1 MB / 0.05 MB | CARLA 0.9.14+ class id in red |
 | `json` | camera matrices | 0.9 KB | `extrinsic_matrix` 4×4, `intrinsic_matrix` 3×4 |
 
-HR intrinsics: fx = fy = 960, cx = 960, cy = 720, i.e. a 90° horizontal field of view.
-LR intrinsics: **to verify** (expected fx = fy = 480, cx = 480, cy = 360).
+Intrinsics: HR fx = fy = 960, cx = 960, cy = 720; LR fx = fy = 480, cx = 480, cy = 360
+(90° horizontal field of view). The extrinsics of LR and HR are identical.
 
-### LR vs HR
+### LR vs HR: LR is a separate render
 
-Whether LR is an independent render (its own aliasing) or a downscaled HR, and which pixel grid
-it uses: **to verify** (notebook section 2, `lr_vs_hr_psnr_db`). This matters for the report:
-an independent render is the realistic setting for real-time upscalers.
+| Comparison (RGB PSNR, 10 val frames) | dB |
+|---|---|
+| LR vs HR downscaled with area averaging | 29.41 |
+| LR vs HR downscaled with bicubic | 28.59 |
+| LR vs HR even pixels `[0::2, 0::2]` / odd pixels `[1::2, 1::2]` | 27.56 / 27.43 |
+| HR vs LR upscaled with bicubic | 28.10 |
+
+No downscale of HR reproduces LR (a derived LR would give > 40 dB), so **LR is rendered
+independently at 960×720**, with its own aliasing and shading. This is the realistic setting
+for real-time game upscalers (the engine renders low resolution, the network upscales), and it
+means part of the LR/HR difference cannot be recovered by any SR method. Area downscaling
+matches best, so LR pixel *i* covers HR pixels *2i* and *2i+1* (consistent with the intrinsics);
+no sub-pixel shift has to be corrected.
 
 ### Depth
 
-Hypothesis (CARLA depth camera), implemented in `gamesr.data.decode_depth`:
+CARLA depth-camera encoding, confirmed; implemented in `gamesr.data.decode_depth`:
 
 ```text
-d = 1000 · (R + 256·G + 256²·B) / (256³ − 1)   metres,  far plane (sky) = 1000 m
+d = 1000 · (R + 256·G + 256²·B) / (256³ − 1)   metres
 ```
 
-| Check | Result |
-|---|---|
-| alpha always 255 | **to verify** |
-| far-plane pixels are the sky class | **to verify** |
-| depth range and percentiles (sky excluded) | **to verify** |
-| LR depth equals HR depth on the same pixels | **to verify** |
+| Check | train | val | test |
+|---|---|---|---|
+| far-plane pixels (d ≥ 999 m, the sky) | 33.8 % | 30.7 % | 27.8 % |
+| 1st percentile, sky excluded | 4.0 m | 3.9 m | 4.0 m |
+| median, sky excluded | 10.7 m | 10.8 m | 12.2 m |
+| 99th percentile, sky excluded | 268 m | 159 m | 175 m |
+| median relative difference, LR depth vs HR depth on the same pixels | 0.1 % | 0.1 % | 0.1 % |
 
-Network input (issue #3): `d_norm = log(1 + d) / log(1 + d_max)` with one global
-`d_max` = 1000 m (the far plane) unless the check above shows otherwise.
+The maximum decoded value is 1000 m (the far plane) and the far-plane share matches the sky
+class share below. Network input (#3): `d_norm = log(1 + d) / log(1 + 1000)`, so the sky is
+1.0 and the median scene depth is about 0.36.
 
 ### Segmentation
 
-Hypothesis (CARLA raw semantic segmentation): class id in the red channel, green and blue zero;
-implemented in `gamesr.data.decode_seg`. CARLA renumbered its classes in 0.9.14, so the table
-is decided on the data:
+CARLA **0.9.14+** raw semantic segmentation: class id in the red channel, green and blue zero;
+implemented in `gamesr.data.decode_seg`. Confirmed by the sky (id 11) in the top rows, the road
+(id 1) at the bottom centre, and by eye on the overlays (notebook section 4).
 
-| Check | Result |
+| Class | id |
 |---|---|
-| green and blue channels all zero | **to verify** |
-| CARLA label table | **to verify** (`carla_0.9.14+` or `carla_0.9.10-0.9.13`) |
-| id of pole / traffic sign / traffic light | **to verify** (6 / 8 / 7 in 0.9.14+, 5 / 12 / 18 before) |
-| LR segmentation equals HR segmentation on the same pixels | **to verify** |
+| pole | 6 |
+| traffic light | 7 |
+| traffic sign | 8 |
 
-## Frame counts
+The full table (0 unlabeled ... 28 guard rail) is `CARLA_0914` in the notebook. LR and HR
+segmentation agree on 98.3 % of the corresponding pixels; the rest are object edges, which
+differ because LR is its own render.
 
-| Split | Towns | Sequences | Frames |
-|---|---|---|---|
-| train | Town01-04, 06, 08 | **to verify** | **to verify** |
-| val | Town07 | **to verify** | **to verify** |
-| test | Town05 | **to verify** | **to verify** |
-
-Estimate from the archive sizes (~6.4 MB per frame): about 1,750 frames in the train archives
-and about 230 in the test archive.
+**Caution for the failure analysis (#11):** the `pole` class is not only thin. It also covers
+thick structures such as the elevated-railway girders and pillars in Town03. A "thin structure"
+mask should keep only thin parts, e.g. pixels of the pole/sign/light mask removed by a
+morphological opening with a small kernel, or pixels whose distance-transform width is below a
+few HR pixels.
 
 ## Class distribution
 
-Pixel share per split, HR, 40 random frames per split: **to verify** (notebook section 5; table
-for report section 3). Thin structures (pole + sign + light): **to verify**.
+Pixel share in % (HR, 40 random frames per split). Classes below 0.02 % in every split
+(unlabeled, rider, bus, motorcycle, bicycle) are omitted.
+
+| Class | train | val | test |
+|---|---|---|---|
+| road | 32.41 | 23.46 | 33.38 |
+| sky | 32.29 | 32.23 | 28.36 |
+| vegetation | 9.43 | 22.50 | 7.03 |
+| building | 8.02 | 5.58 | 13.21 |
+| sidewalk | 5.06 | 3.87 | 6.61 |
+| other | 3.78 | 2.67 | 0.55 |
+| terrain | 1.50 | 6.05 | 0.98 |
+| wall | 1.91 | 0.00 | 1.12 |
+| guard rail | 0.99 | 0.61 | 0.55 |
+| road line | 0.83 | 0.72 | 1.58 |
+| fence | 0.26 | 0.77 | 1.72 |
+| bridge | 0.19 | 0.01 | 2.92 |
+| ground | 0.67 | 0.00 | 0.15 |
+| rail track | 0.52 | 0.00 | 0.16 |
+| water | 0.32 | 0.02 | 0.00 |
+| static | 0.24 | 0.06 | 0.21 |
+| car | 0.07 | 0.25 | 0.28 |
+| dynamic | 0.05 | 0.22 | 0.15 |
+| truck | 0.01 | 0.02 | 0.09 |
+| **pole** | 1.31 | 0.71 | 0.80 |
+| **traffic light** | 0.04 | 0.02 | 0.15 |
+| **traffic sign** | 0.10 | 0.24 | 0.004 |
+| **thin structures (sum)** | 1.45 | 0.96 | 0.96 |
+
+Town07 (val) is greener and more rural than the others; Town05 (test) has more buildings and
+bridges. Traffic signs are almost absent from Town05, so per-class results on Town05 should be
+reported for poles and traffic lights, with signs pooled into "thin structures".
 
 ## Decode speed and cache
 
-| Item | Value |
-|---|---|
-| decode time per file (HR RGB / LR RGB / LR depth) | **to verify** |
-| whole training set, all cores | **to verify** |
-| in-memory training set (uint8 RGB + float16 LR depth) | **to verify** |
+Measured on the Colab runtime used for the notebook (2 CPU cores):
 
-Decision: **to verify**. If the training set decodes in a few minutes and fits in RAM, the
-dataset (#3) decodes it into memory at start-up and no disk cache is needed. A full HR cache would
-not fit in the 15 GB of a free Google Drive.
+| File | ms per file |
+|---|---|
+| HR RGB (OpenCV / PIL) | 124 / 113 |
+| HR depth / HR seg | 91 / 45 |
+| LR RGB / LR depth / LR seg | 31 / 19 / 11 |
+
+A training sample needs LR RGB + HR RGB + LR depth: about 174 ms of decoding. Decoding on the
+fly would make PNG decoding, not the GPU, the bottleneck of ESPCN training. Decoding the whole
+training set once takes 1,440 × 174 ms ≈ 4.2 min on one core (≈ 2 min on two), and validation
+another ≈ 0.7 min.
+
+**Decision:** no persistent cache. At start-up, the dataset (#3) decodes every frame of its
+split once, in parallel, into memory: uint8 LR and HR RGB plus float16 log-normalised LR depth,
+16.9 GB for the training set and 2.8 GB for validation. Random patches are then cut from
+memory. This needs a runtime with roughly 24 GB of RAM or more (check with `free -g`). If RAM is short,
+the same arrays are written once per session to `/content/cache` as `.npy` files and opened
+with `np.load(..., mmap_mode="r")`. A cache on Drive is not an option: it would not fit in the
+15 GB of a free Google Drive, and copying it back would not be faster than decoding.
 
 ## Interface contract
 
-The contract in [CONTRIBUTING.md](../CONTRIBUTING.md#interface-contract) holds as written:
-`lr` (720, 960, 3), `hr` (1440, 1920, 3), `depth` (720, 960) from the native LR depth file,
-`seg` (1440, 1920) from the HR segmentation file.
+The contract in [CONTRIBUTING.md](../CONTRIBUTING.md#interface-contract) is confirmed as
+written: `lr` (720, 960, 3), `hr` (1440, 1920, 3), `depth` (720, 960) float32 metres from the
+native LR depth file, `seg` (1440, 1920) CARLA 0.9.14+ ids from the HR segmentation file.

@@ -14,8 +14,9 @@ Layout of the extracted GameIR-SR mini archives (see ``docs/data.md``)::
     modality  "rgb" | "depth" | "seg"   (all 8-bit RGBA PNG, at both resolutions)
     json      camera extrinsic (4x4) and intrinsic (3x4) matrices
 
-Depth and segmentation decoding follow CARLA's conventions; issue #2 verifies them on the
-real data (``notebooks/01_data_exploration.ipynb``).
+Depth and segmentation follow CARLA's conventions (segmentation ids of CARLA 0.9.14+),
+verified on the real data in issue #2 (``notebooks/01_data_exploration.ipynb``,
+``docs/data.md``). LR is rendered independently of HR, not downscaled from it.
 """
 
 from __future__ import annotations
@@ -32,6 +33,16 @@ from .utils import TEST_TOWNS, TRAIN_TOWNS, VAL_TOWNS
 RESOLUTIONS = {"lr": "720p", "hr": "1440p"}
 MODALITIES = ("rgb", "depth", "seg")
 DEPTH_FAR_M = 1000.0  # CARLA far plane; the sky decodes to this value
+
+# CARLA 0.9.14+ semantic classes, as stored in the red channel of ``seg.png``.
+SEG_CLASSES = {0: "unlabeled", 1: "road", 2: "sidewalk", 3: "building", 4: "wall", 5: "fence",
+               6: "pole", 7: "traffic_light", 8: "traffic_sign", 9: "vegetation", 10: "terrain",
+               11: "sky", 12: "pedestrian", 13: "rider", 14: "car", 15: "truck", 16: "bus",
+               17: "train", 18: "motorcycle", 19: "bicycle", 20: "static", 21: "dynamic",
+               22: "other", 23: "water", 24: "road_line", 25: "ground", 26: "bridge",
+               27: "rail_track", 28: "guard_rail"}
+THIN_CLASS_IDS = {"pole": 6, "traffic_light": 7, "traffic_sign": 8}  # see docs/data.md caveat
+SKY_ID = 11
 
 _SEQUENCE_DIR = re.compile(r"^(dynamic|static)_town(\d+)$")
 
@@ -147,7 +158,7 @@ def encode_depth(depth_m: np.ndarray) -> np.ndarray:
 
 
 def decode_seg(rgba: np.ndarray) -> np.ndarray:
-    """CARLA raw semantic segmentation: the class id is stored in the red channel."""
+    """CARLA raw semantic segmentation: the class id (:data:`SEG_CLASSES`) is in the red channel."""
     return rgba[..., 0].copy()
 
 

@@ -58,9 +58,10 @@ Predictions: outputs/<method>/<seed>/<frame_id>.png  # 1920x1440 RGB, written by
                                                        # training/baselines, read by evaluation
 ```
 
-The exact depth encoding and G-buffer resolutions are confirmed in issue #2; until then
-the shapes above are the target. Change the contract only through a PR that both of us
-approve.
+Confirmed on the real data in issue #2 (see [docs/data.md](docs/data.md)): depth is
+decoded from the native LR depth file, `seg` holds CARLA 0.9.14+ ids
+(`gamesr.data.SEG_CLASSES`; pole 6, traffic light 7, traffic sign 8). Change the contract only
+through a PR that both of us approve.
 
 ## Colab workflow
 

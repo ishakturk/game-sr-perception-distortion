@@ -85,3 +85,9 @@ def test_read_camera(tmp_path):
     frame = D.scan_frames(tmp_path)[0]
     cam = D.read_camera(frame.path("hr", "json"))
     assert cam["extrinsic"].shape == (4, 4) and cam["intrinsic"].shape == (3, 4)
+
+
+def test_thin_class_ids_match_table():
+    for name, cid in D.THIN_CLASS_IDS.items():
+        assert D.SEG_CLASSES[cid] == name
+    assert D.SEG_CLASSES[D.SKY_ID] == "sky"
