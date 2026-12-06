@@ -1,0 +1,13 @@
+torch>=2.1
+torchvision>=0.16
+numpy
+opencv-python
+pillow
+scikit-image
+lpips
+pandas
+matplotlib
+tqdm
+pyyaml
+huggingface_hub
+pytest

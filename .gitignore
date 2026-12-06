@@ -1,0 +1,27 @@
+# Data and generated images (never commit)
+data/
+outputs/
+*.tar
+*.npy
+*.npz
+
+# Large weights (small checkpoints under checkpoints/ are allowed)
+*.pth.tar
+runs/
+wandb/
+lightning_logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
