@@ -1,6 +1,6 @@
 """Dataset loading, town-based split and patch sampling (RGB + log-normalised depth).
 
-Owner: @ishakturk · Tracking issue: #2, #3
+Owner: @ishakturk · Tracking issue: #2, #3, #12 (test-time depth modes)
 
 Layout of the extracted GameIR-SR mini archives (see ``docs/data.md``)::
 
@@ -335,22 +335,64 @@ class PatchDataset(_CachedSplit):
         return {"lr": np.ascontiguousarray(lr), "hr": np.ascontiguousarray(hr), "index": i}
 
 
+# Test-time depth of the depth-usage ablation (#12): the frame's own depth, a zero depth
+# channel, or the depth of a frame from another sequence.
+DEPTH_MODES = ("real", "zero", "shuffled")
+
+
+def sequence_of(frame_id: str) -> str:
+    """``"dynamic_town07_03_00000020"`` -> ``"dynamic_town07_03"``."""
+    return frame_id.rsplit("_", 1)[0]
+
+
+def shuffled_depth_index(frame_ids: list[str], seed: int = 0) -> np.ndarray:
+    """For each frame, the index of the frame whose depth replaces its own.
+
+    The sequences are put in a random order (``seed``) and each takes its depth from the next
+    one, frame k from frame k (modulo the other sequence's length): no frame keeps the depth of
+    its own sequence, whose camera position and scene are nearly the same."""
+    groups: dict[str, list[int]] = {}
+    for i, f in enumerate(frame_ids):
+        groups.setdefault(sequence_of(f), []).append(i)
+    if len(groups) < 2:
+        raise ValueError("shuffling depth across sequences needs at least two sequences")
+    names = sorted(groups)
+    order = [names[k] for k in np.random.default_rng(seed).permutation(len(names))]
+    index = np.empty(len(frame_ids), dtype=np.int64)
+    for a, b in zip(order, order[1:] + order[:1]):
+        for k, i in enumerate(groups[a]):
+            index[i] = groups[b][k % len(groups[b])]
+    return index
+
+
 class FrameDataset(_CachedSplit):
     """Full frames for validation and test: ``lr`` (C, 720, 960), ``hr`` (3, 1440, 1920),
-    ``frame_id``, ``index``; same input format as :class:`PatchDataset`."""
+    ``frame_id``, ``index``; same input format as :class:`PatchDataset`.
+
+    ``depth_mode`` (RGB-D only, #12): ``"real"``, ``"zero"`` (the normalised depth channel is
+    0) or ``"shuffled"`` (depth of a frame from another sequence, :func:`shuffled_depth_index`)."""
 
     def __init__(self, cache_dir: str | Path | None = None, split: str = "val",
-                 use_depth: bool = False, depth_norm: str = "log"):
+                 use_depth: bool = False, depth_norm: str = "log", depth_mode: str = "real",
+                 depth_seed: int = 0):
         super().__init__(cache_dir, split)
         if depth_norm not in DEPTH_NORMS:
             raise ValueError(f"unknown depth normalisation {depth_norm!r}")
-        self.use_depth, self.depth_norm = use_depth, depth_norm
+        if depth_mode not in DEPTH_MODES:
+            raise ValueError(f"depth_mode must be one of {DEPTH_MODES}, got {depth_mode!r}")
+        if depth_mode != "real" and not use_depth:
+            raise ValueError(f"depth_mode {depth_mode!r} needs a model with depth input")
+        self.use_depth, self.depth_norm, self.depth_mode = use_depth, depth_norm, depth_mode
+        self.depth_index = (shuffled_depth_index(self.frame_ids, depth_seed) if depth_mode == "shuffled"
+                            else np.arange(len(self.frame_ids)))
 
     def __len__(self) -> int:
         return len(self.frame_ids)
 
     def __getitem__(self, i: int) -> dict:
         a = self.arrays
-        depth = a["lr_depth"][i] if self.use_depth else None
-        return {"lr": network_input(a["lr_rgb"][i], depth, self.depth_norm),
-                "hr": network_input(a["hr_rgb"][i]), "frame_id": self.frame_ids[i], "index": i}
+        depth = a["lr_depth"][self.depth_index[i]] if self.use_depth else None
+        lr = network_input(a["lr_rgb"][i], depth, self.depth_norm)
+        if self.depth_mode == "zero":
+            lr[3] = 0.0
+        return {"lr": lr, "hr": network_input(a["hr_rgb"][i]), "frame_id": self.frame_ids[i], "index": i}

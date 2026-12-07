@@ -249,19 +249,20 @@ def run_dir_for(runs_root: str | Path, method: str, seed: int) -> Path:
 
 
 def score_checkpoint(path: str | Path, cache_dir: str | Path | None = None,
-                     device: str | None = None, lpips_fn=None) -> dict:
+                     device: str | None = None, lpips_fn=None, depth_mode: str = "real") -> dict:
     """Town07 PSNR-Y and LPIPS of a checkpoint (``best.pt`` or committed), e.g. to compare the
-    λ sweep with the L1 model on one footing. Validation town only: Town05 is never scored here."""
+    λ sweep with the L1 model on one footing, or an RGB-D model with ``depth_mode`` ``"zero"`` /
+    ``"shuffled"`` (#12). Validation town only: Town05 is never scored here."""
     from .models import load_model
 
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     model, meta = load_model(path, device)
     ds = D.FrameDataset(cache_dir, "val", use_depth=model.in_channels == 4,
-                        depth_norm=meta["config"]["data"]["depth_norm"])
+                        depth_norm=meta["config"]["data"]["depth_norm"], depth_mode=depth_mode)
     loader = DataLoader(ds, batch_size=1, num_workers=2, pin_memory=device.type == "cuda")
     val = validate(model, loader, CompositeLoss({"l1": 1.0}).to(device), device,
                    lpips_fn if lpips_fn is not None else lpips_net(device), rho=True)
-    return {"method": meta["method"], "seed": meta["seed"], "iteration": meta["iteration"],
+    return {"method": meta["method"], "seed": meta["seed"], "iteration": meta["iteration"], "depth": depth_mode,
             "val_psnr_y": val["val_psnr_y"], "val_lpips": val["val_lpips"], "val_rho": val["val_rho"],
             "val_l1": val["val_loss"]}
 

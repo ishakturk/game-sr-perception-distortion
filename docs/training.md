@@ -282,6 +282,45 @@ comparison. The L1 starting points are at 30.32 – 30.33 dB and LPIPS 0.135 –
 - Cost: 80 ms per iteration with three runs sharing the L4, about 13 minutes per run
   including validation (about an eighth of a perceptual run).
 
+## Ablations (#12)
+
+Three ablations of the depth input and the loss weight. Nothing is tuned on them, and their
+final numbers come from Town05 through the evaluation (#10) after the experiment freeze.
+
+**Depth normalisation.** `configs/ablation/espcn_l1_rgbd_lindepth.yaml` is `espcn_l1_rgbd`
+with linear instead of log depth: d / d_max with the same global d_max = 1000 m
+(`gamesr.data.normalize_depth`). Model, loss, iterations and checkpoint selection are
+unchanged. The notebook's `STAGE = "depth_norm"` trains it for seeds 0, 1, 2 (about 13 minutes
+per run). Linear depth squeezes the nearby scene, where the texture is, into the bottom of
+[0, 1]: the first 10 m use 1 % of the range, against 35 % with log depth.
+
+**Does the network use depth?** Each RGB-D checkpoint is run at test time with:
+
+| Mode | Depth channel |
+|---|---|
+| `real` | the frame's own depth |
+| `zero` | 0 everywhere (the normalised channel) |
+| `shuffled` | the depth of a frame from another sequence (`gamesr.data.shuffled_depth_index`) |
+
+In `shuffled`, the sequences are put in a random order (seed 0) and each takes its depth from
+the next one, frame k from frame k. No frame keeps a depth map from its own sequence, whose
+camera and scene are nearly the same, and every depth map is used once. If depth matters,
+`zero` and `shuffled` lose quality; if they do not, the RGB-D models ignore the fourth channel.
+
+- On Town07, the notebook's depth-usage cell scores every RGB-D checkpoint in the three modes
+  and writes `results/ablation/depth_usage_town07.csv`.
+- For the evaluation, `gamesr.predict --depth zero shuffled` writes each mode as a method of
+  its own, `outputs/<method>+depth_<mode>/<seed>/`:
+
+  ```bash
+  python -m gamesr.predict --checkpoint "checkpoints/espcn_*rgbd*/seed*.pt" --split test       --depth real zero shuffled
+  ```
+
+**λ curve.** `python -m gamesr.ablation lambda-curve --lang en tr` draws both λ sweeps (Town07,
+RGB, seed 0) in the perception-distortion plane from the committed sweep CSVs:
+`results/ablation/lambda_curve.png` (English) and `lambda_curve_tr.png` (Turkish, decimal
+comma).
+
 ## Committed artefacts
 
 `--export` copies the finished run into the repository:
