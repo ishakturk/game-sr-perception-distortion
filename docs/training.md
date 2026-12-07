@@ -38,7 +38,7 @@ python -m gamesr.train --config configs/espcn_l1_rgb.yaml --seed 0 \
 | Optimiser | Adam (β = 0.9, 0.999), learning rate 1e-3, cosine decay to 1e-5 |
 | Iterations | 30,000 (see *Iteration budget*) |
 | Validation | all 240 Town07 frames every 1,000 iterations |
-| Model selection (`train.select`) | best Town07 PSNR-Y for L1 runs, lowest Town07 LPIPS for perceptual runs → `best.pt` |
+| Model selection (`train.select`) | best Town07 PSNR-Y for L1 runs, lowest Town07 LPIPS for perceptual and adversarial runs → `best.pt` |
 
 Validation PSNR uses the usual SR protocol: luma Y = (65.481·R + 128.553·G + 24.966·B + 16)/255
 (BT.601), 2-pixel border crop, prediction quantised to 8 bits like the evaluated PNGs
@@ -145,6 +145,41 @@ comparison:
   PSNR-Y varies across seeds, most visibly for RGB-D (29.53 – 29.84 dB). At the last
   checkpoint all six runs agree to 0.02 dB and 0.0003 LPIPS.
 - As with L1, the depth channel does not change the validation numbers.
+
+## Adversarial fine-tuning (#9)
+
+The third loss starts from the L1 model and fine-tunes it against a discriminator
+(`configs/espcn_gan_rgb.yaml`, `espcn_gan_rgbd.yaml`):
+
+    L_D = −E[log σ(D(y))] − E[log(1 − σ(D(ŷ)))]
+    L_G = L1(ŷ, y) + λ_adv · L_adv,   L_adv = −E[log σ(D(ŷ))]
+
+with ŷ = G(x), D the logits of the discriminator and σ the sigmoid: the non-saturating GAN of
+Goodfellow et al. (2014), averaged over all patch logits (`gamesr.losses`).
+
+| Setting | Value |
+|---|---|
+| Generator start | `checkpoints/espcn_l1_<input>/seed<k>.pt` of the **same seed** (`train.init`) |
+| Discriminator | PatchGAN (`gamesr.models.PatchDiscriminator`): three 4×4 stride-2 convolutions (64, 128, 256 channels, LeakyReLU 0.2) and a 3×3 convolution to one logit per 38×38 HR patch; spectral normalisation, 0.66 M parameters; sees only the HR image, so RGB and RGB-D share it |
+| Updates | per iteration one generator step, then one discriminator step on the same batch |
+| Optimisers | Adam (0.9, 0.999); generator 1e-4 with cosine decay to 1e-6 (10× below L1 training), discriminator 1e-4 |
+| Length | 5,000 iterations, same patches and batch as the L1 runs |
+| Validation | Town07 every 500 iterations and at iteration 0 (the L1 model): L1, PSNR-Y, LPIPS and the high-frequency energy ratio ρ (`gamesr.metrics.hf_energy_ratio`) |
+| Model selection | lowest Town07 LPIPS after iteration 0 → `best.pt` |
+
+A PatchGAN judges local texture, which is where a ×2 upscaler differs from the ground truth;
+spectral normalisation keeps the discriminator Lipschitz without batch statistics, so the
+fine-tuning is stable with a small batch. ρ shows what the adversarial term adds: ρ < 1 is
+missing detail, ρ > 1 more high-frequency energy than the ground truth (hallucinated detail or
+noise). The training log also records D(y) and D(G(x)) (mean sigmoid outputs) every 100
+iterations: both near 0.5 means neither network wins; D(G(x)) → 0 means the discriminator has
+taken over.
+
+**λ_adv** is chosen like λ of the perceptual loss, with the same rule fixed before the sweep:
+on Town07 (RGB, seed 0) among λ_adv ∈ {0.001, 0.01, 0.1}
+(`configs/sweep/espcn_gan_rgb_adv*.yaml`), the lowest LPIPS whose PSNR-Y is at most 1 dB below
+`espcn_l1_rgb` seed 0; if none qualifies, the smallest λ_adv. The notebook's sweep summary
+(`SWEEP = "gan_sweep"`) writes `results/sweep/gan_lambda.csv`.
 
 ## Committed artefacts
 
