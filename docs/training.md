@@ -109,6 +109,27 @@ All three λ are within 1 dB of L1, and λ = 0.1 has the lowest LPIPS, so the ru
 The perceptual runs take 195 ms per iteration on an L4 with three runs sharing the GPU (13×
 the L1 runs), about 1 h 50 min per run including validation.
 
+### Runs with λ = 0.1
+
+Town07, seeds 0, 1, 2, mean ± std (`results/train/espcn_vgg_*/seed*/history.json`). The
+committed checkpoint is the LPIPS-selected one; the last checkpoint (30k) is listed for
+comparison:
+
+| Method | Selected iterations | PSNR-Y, dB | LPIPS | Last: PSNR-Y, dB | Last: LPIPS |
+|---|---|---|---|---|---|
+| `espcn_vgg_rgb` | 11k, 12k, 13k | 29.812 ± 0.029 | 0.1104 ± 0.0008 | 30.032 ± 0.004 | 0.1129 ± 0.0002 |
+| `espcn_vgg_rgbd` | 15k, 11k, 8k | 29.651 ± 0.164 | 0.1111 ± 0.0008 | 30.029 ± 0.010 | 0.1128 ± 0.0001 |
+
+- Seed 0 of `espcn_vgg_rgb` reproduces the sweep run with λ = 0.1 exactly (same checkpoint,
+  same PSNR-Y and LPIPS), so a run is fully determined by its config and seed.
+- While the learning rate is high (up to ~15k iterations) the validation PSNR-Y of the
+  perceptual runs jumps by up to 2.5 dB between two evaluations, and the LPIPS minimum is
+  shallow: the selected checkpoint is typically only 0.001 – 0.003 LPIPS better than its
+  neighbours. Which mid-training checkpoint wins is therefore close to chance, and its
+  PSNR-Y varies across seeds, most visibly for RGB-D (29.53 – 29.84 dB). At the last
+  checkpoint all six runs agree to 0.02 dB and 0.0003 LPIPS.
+- As with L1, the depth channel does not change the validation numbers.
+
 ## Committed artefacts
 
 `--export` copies the finished run into the repository:
