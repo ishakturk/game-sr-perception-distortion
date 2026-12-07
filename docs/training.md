@@ -162,14 +162,16 @@ Goodfellow et al. (2014), averaged over all patch logits (`gamesr.losses`).
 | Generator start | `checkpoints/espcn_l1_<input>/seed<k>.pt` of the **same seed** (`train.init`) |
 | Discriminator | PatchGAN (`gamesr.models.PatchDiscriminator`): three 4×4 stride-2 convolutions (64, 128, 256 channels, LeakyReLU 0.2) and a 3×3 convolution to one logit per 38×38 HR patch; spectral normalisation, 0.66 M parameters; sees only the HR image, so RGB and RGB-D share it |
 | Updates | per iteration one generator step, then one discriminator step on the same batch |
-| Optimisers | Adam (0.9, 0.999); generator 1e-4 with cosine decay to 1e-6 (10× below L1 training), discriminator 1e-4 |
+| Optimisers | Adam (0.5, 0.999); generator 1e-4 with cosine decay to 1e-6 (10× below L1 training), discriminator 4e-4 constant (two time-scale update rule, Heusel et al. 2017) |
 | Length | 5,000 iterations, same patches and batch as the L1 runs |
 | Validation | Town07 every 500 iterations and at iteration 0 (the L1 model): L1, PSNR-Y, LPIPS and the high-frequency energy ratio ρ (`gamesr.metrics.hf_energy_ratio`) |
 | Model selection | lowest Town07 LPIPS after iteration 0 → `best.pt` |
 
 A PatchGAN judges local texture, which is where a ×2 upscaler differs from the ground truth;
-spectral normalisation keeps the discriminator Lipschitz without batch statistics, so the
-fine-tuning is stable with a small batch. ρ shows what the adversarial term adds: ρ < 1 is
+spectral normalisation keeps the discriminator Lipschitz without batch statistics. A
+spectrally normalised discriminator learns slowly, hence its 4× learning rate; β₁ = 0.5
+(Radford et al. 2016) damps the oscillation of the two-player game (see the first sweep
+below). ρ shows what the adversarial term adds: ρ < 1 is
 missing detail, ρ > 1 more high-frequency energy than the ground truth (hallucinated detail or
 noise). The training log also records D(y) and D(G(x)) (mean sigmoid outputs) every 100
 iterations: both near 0.5 means neither network wins; D(G(x)) → 0 means the discriminator has
@@ -180,6 +182,39 @@ on Town07 (RGB, seed 0) among λ_adv ∈ {0.001, 0.01, 0.1}
 (`configs/sweep/espcn_gan_rgb_adv*.yaml`), the lowest LPIPS whose PSNR-Y is at most 1 dB below
 `espcn_l1_rgb` seed 0; if none qualifies, the smallest λ_adv. The notebook's sweep summary
 (`SWEEP = "gan_sweep"`) writes `results/sweep/gan_lambda.csv`.
+
+### First sweep: discriminator collapse
+
+The first sweep (commit `d9e4e8a`, `results/sweep/gan_lambda.csv` there) used Adam (0.9, 0.999)
+and learning rate 1e-4 for both networks. Town07, seed 0, RGB; L1 model: 30.32 dB, LPIPS 0.1348,
+ρ 0.129.
+
+| λ_adv | it 1,500 | it 2,000 | it 2,500 | it 5,000 |
+|---|---|---|---|---|
+| 0.001 | 30.30 / 0.1367 / 0.125 | 30.33 / 0.1391 / 0.116 | 30.32 / 0.1385 / 0.117 | 30.33 / 0.1387 / 0.116 |
+| 0.01 | 30.29 / 0.1516 / 0.094 | 30.32 / 0.1550 / 0.080 | 30.30 / 0.1502 / 0.085 | 30.32 / 0.1518 / 0.076 |
+| 0.1 | 29.83 / 0.1216 / 0.389 | 29.77 / **0.1153** / 0.333 | 30.08 / 0.1206 / 0.222 | 30.23 / 0.1371 / 0.131 |
+
+(PSNR-Y dB / LPIPS / ρ.) The rule chose λ_adv = 0.1 at iteration 2,000, but the run was not a
+usable result:
+
+- **The discriminator barely learned.** At λ_adv = 0.1, D(y) stayed at 0.501–0.507 and
+  D(G(x)) at 0.495–0.500 for 2,200 iterations; its loss stayed at 1.37–1.39, against ln 4 = 1.386
+  for a discriminator at chance. The generator nevertheless drifted: training L1 rose from 0.0137
+  to 0.0149, ρ rose to 0.39 and LPIPS fell to 0.115.
+- **It then collapsed.** At iterations 2,300–2,400 the generator's training L1 jumped to
+  0.037–0.039. From iteration 2,500 to 4,500 the discriminator output exactly 0.500 for every input
+  (loss ln 4). A constant discriminator gives no adversarial gradient, so L1 pulled the generator
+  back to the L1 model: at iteration 5,000, 30.23 dB, LPIPS 0.1371 and ρ 0.131.
+- **Small λ_adv made the output smoother, not sharper.** With λ_adv ≤ 0.01 the discriminator
+  separated real from generated patches only slowly, reaching D(y) ≈ 0.55 and D(G(x)) ≈ 0.45 at
+  iteration 5,000. The generator answered by removing high frequencies (ρ 0.129 → 0.076 at
+  0.01), and LPIPS got worse than the L1 model at every validation.
+
+The configs now train the discriminator 4× faster than the generator and use β₁ = 0.5 for both
+networks. The sweep is repeated with the same λ_adv grid and the same rule; the runs are cheap,
+at 0.08 s per iteration with three runs in parallel on the L4, about 13 minutes per run
+including 11 validations.
 
 ## Committed artefacts
 

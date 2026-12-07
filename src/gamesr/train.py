@@ -11,7 +11,9 @@ Usage (Colab, see ``notebooks/train.ipynb``)::
 A run writes to ``<runs>/<method>/seed<k>/``:
 
 ``last.pt``       full training state (model, optimiser, scheduler, history), rewritten every
-                  ``train.ckpt_every`` iterations. Re-running the same command resumes from it.
+                  ``train.ckpt_every`` iterations. Re-running the same command resumes from it;
+                  a changed model, loss, optimiser, discriminator, length or start checkpoint
+                  is refused (``config_changes``).
 ``best.pt``       weights with the best validation (Town07) score: PSNR-Y, or LPIPS with
                   ``train.select: lpips``; ``gamesr.models.load_model``.
 ``history.json``  training loss (and each term) every ``train.log_every`` iterations and
@@ -90,6 +92,24 @@ class _Loader(yaml.SafeLoader):
 _Loader.add_implicit_resolver("tag:yaml.org,2002:float",
                               re.compile(r"^[-+]?(?:\d+\.?\d*|\.\d+)[eE][-+]?\d+$"),
                               list("-+0123456789."))
+
+
+# What a run's results depend on: resuming a run folder with other values is refused.
+TRAINING_KEYS = ("model", "loss", "loss_options", "optim", "disc", "train.iterations", "train.init")
+
+
+def config_changes(saved: dict, cfg: dict) -> list[str]:
+    """Keys of ``TRAINING_KEYS`` whose value in ``cfg`` differs from the ``saved`` config of a run.
+    Keys a run predates (e.g. ``disc`` before #9) are not compared."""
+    changed = []
+    for key in TRAINING_KEYS:
+        a, b, present = saved, cfg, True
+        for part in key.split("."):
+            present = present and isinstance(a, dict) and part in a
+            a, b = (a.get(part) if isinstance(a, dict) else None), b.get(part)
+        if present and a != b:
+            changed.append(key)
+    return changed
 
 
 def _merge(base: dict, update: dict) -> dict:
@@ -300,6 +320,11 @@ def train(cfg: dict, seed: int, runs_root: str | Path, cache_dir: str | Path | N
 
 def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
     T, Dc = cfg["train"], cfg["data"]
+    last = run_dir / "last.pt"
+    state = torch.load(last, map_location=device, weights_only=False) if last.is_file() else None
+    if state is not None and (changed := config_changes(state["history"]["config"], cfg)):
+        raise ValueError(f"{run_dir} was started with another config ({', '.join(changed)} differ): "
+                         "move the run folder away or give the run another method name")
     (run_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
     set_seed(seed, deterministic=T["deterministic"])
@@ -327,10 +352,7 @@ def _train(cfg, seed, run_dir, cache_dir, device, export_to, max_steps) -> Path:
                "torch": torch.__version__, "config": cfg, "train": [], "val": []}
     if disc is not None:
         history["params_disc"] = count_parameters(disc)
-    last = run_dir / "last.pt"
-    resumed = last.is_file()
-    if resumed:
-        state = torch.load(last, map_location=device, weights_only=False)
+    if state is not None:
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
         sched.load_state_dict(state["scheduler"])

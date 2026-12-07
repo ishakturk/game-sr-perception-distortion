@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from pathlib import Path
@@ -118,6 +119,26 @@ def test_resumed_run_matches_an_uninterrupted_one(tmp_path, cache):
         torch.testing.assert_close(a["model"][k], b["model"][k])
     assert [v["val_psnr_y"] for v in a["history"]["val"]] == pytest.approx(
         [v["val_psnr_y"] for v in b["history"]["val"]])
+
+
+def test_resume_with_another_config_is_refused(tmp_path, cache):
+    run_dir = T.train(tiny(), 0, tmp_path, cache, "cpu", max_steps=3)
+    saved = (run_dir / "config.yaml").read_text()
+    changed = tiny()
+    changed["optim"]["betas"] = [0.5, 0.999]
+    with pytest.raises(ValueError, match="optim"):
+        T.train(changed, 0, tmp_path, cache, "cpu")
+    assert (run_dir / "config.yaml").read_text() == saved  # the folder is left as it was
+    T.train(tiny(val_every=2, log_every=3), 0, tmp_path, cache, "cpu")  # validation cadence may change
+
+
+def test_config_changes_skips_keys_a_run_predates():
+    cfg = tiny()
+    saved = copy.deepcopy(cfg)
+    del saved["disc"], saved["train"]["init"]
+    assert T.config_changes(saved, cfg) == []
+    saved["train"]["iterations"] = 7
+    assert T.config_changes(saved, cfg) == ["train.iterations"]
 
 
 def test_finished_run_is_not_retrained(tmp_path, cache, capsys):
