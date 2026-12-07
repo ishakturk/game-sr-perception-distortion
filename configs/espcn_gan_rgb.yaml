@@ -9,7 +9,7 @@ method: espcn_gan_rgb
 
 loss:
   l1: 1.0
-  adv: 0.01            # provisional until the sweep (results/sweep/gan_lambda.csv)
+  adv: 0.1             # chosen by the sweep (results/sweep/gan_lambda.csv)
 
 # Two-time-scale updates (Heusel et al. 2017) and Adam beta1 = 0.5 (Radford et al. 2016):
 # with lr 1e-4 and beta1 0.9 for both networks the first sweep's discriminator stayed at chance

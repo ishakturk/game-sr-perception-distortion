@@ -212,9 +212,42 @@ usable result:
   0.01), and LPIPS got worse than the L1 model at every validation.
 
 The configs now train the discriminator 4× faster than the generator and use β₁ = 0.5 for both
-networks. The sweep is repeated with the same λ_adv grid and the same rule; the runs are cheap,
-at 0.08 s per iteration with three runs in parallel on the L4, about 13 minutes per run
+networks. The sweep was repeated with the same λ_adv grid and the same rule; the runs are
+cheap, at 0.08 s per iteration with three runs in parallel on the L4, about 13 minutes per run
 including 11 validations.
+
+### Sweep result
+
+Town07, RGB, seed 0, discriminator lr 4e-4 and β₁ = 0.5 (`results/sweep/gan_lambda.csv`):
+
+| λ_adv | Checkpoint (iteration) | PSNR-Y, dB | LPIPS | ρ | Last checkpoint (5,000) |
+|---|---|---|---|---|---|
+| 0 (`espcn_l1_rgb`) | 30,000 | 30.322 | 0.1348 | 0.129 | |
+| 0.001 | 500 | 30.303 | 0.1355 | 0.128 | 30.33 / 0.1387 / 0.117 |
+| 0.01 | 500 | 30.312 | 0.1355 | 0.128 | 30.34 / 0.1599 / 0.064 |
+| **0.1** | 2,500 | 29.984 | **0.1272** | 0.239 | 29.99 / 0.1298 / 0.288 |
+
+All three λ_adv are within 1 dB of L1 and λ_adv = 0.1 has the lowest LPIPS, so the rule
+selects **λ_adv = 0.1** for `espcn_gan_rgb` / `espcn_gan_rgbd`. Observations for the report
+and #12:
+
+- **No collapse.** At λ_adv = 0.1 the discriminator stays engaged to the end (D(y) 0.50–0.52,
+  D(G(x)) 0.49–0.50, loss 1.34–1.39), and the generator stays in the adversarial regime:
+  ρ rises from 0.13 to 0.24–0.32 from iteration 2,000 on. The last checkpoint is close to the
+  selected one, so `best.pt` is no longer a transient. The curves remain noisy (PSNR-Y
+  29.84–30.08 dB and LPIPS 0.127–0.139 between iterations 2,500 and 5,000), so the
+  seed-to-seed spread is expected to exceed that of the perceptual loss.
+- **The gain is smaller than with the perceptual loss**: −0.008 LPIPS for −0.34 dB, against
+  −0.025 LPIPS for −0.49 dB with L1 + 0.1·VGG. The first sweep's 0.1153 was a transient
+  before the collapse, not a reachable operating point.
+- **Weak adversarial terms smooth the output.** With λ_adv ≤ 0.01 the discriminator starts to
+  separate only after 1,500–2,500 iterations (D(y) 0.54, D(G(x)) 0.46 at 5,000), and the
+  generator answers by removing high frequencies instead of adding them: at λ_adv = 0.01 ρ
+  falls to 0.064 and LPIPS rises to 0.160 while PSNR-Y rises slightly. The same happened in
+  the first sweep, so it does not depend on the optimiser settings.
+- The discriminator does not learn faster than in the first sweep (its loss stays at ln 4 for
+  the first 1,000 iterations in all three runs), so which of the two changes, the 4× learning
+  rate or β₁ = 0.5, prevents the collapse is not isolated.
 
 ## Committed artefacts
 
