@@ -83,6 +83,32 @@ of every sweep run and of `espcn_l1_rgb` (λ = 0) on Town07 and writes
 `results/sweep/vgg_lambda.csv`; all sweep checkpoints are committed, as they form the
 perception-distortion curve of the ablation (#12).
 
+### Sweep result
+
+Town07, RGB, seed 0, best checkpoint of each run (`results/sweep/vgg_lambda.csv`):
+
+| λ | Checkpoint (iteration) | PSNR-Y, dB | LPIPS |
+|---|---|---|---|
+| 0 (`espcn_l1_rgb`) | 30,000 | 30.322 | 0.1348 |
+| 0.01 | 13,000 | 30.065 | 0.1107 |
+| **0.1** | 11,000 | 29.834 | **0.1103** |
+| 1 | 13,000 | 29.476 | 0.1147 |
+
+All three λ are within 1 dB of L1, and λ = 0.1 has the lowest LPIPS, so the rule selects
+**λ = 0.1** for `espcn_vgg_rgb` / `espcn_vgg_rgbd`. Two observations for the report and #12:
+
+- The margin over λ = 0.01 is 0.0004 LPIPS, a practical tie; most of the perceptual gain
+  (0.135 → 0.111) already comes with λ = 0.01 at a cost of 0.26 dB.
+- Within a run, the checkpoint also moves along the perception-distortion curve: while the
+  cosine schedule lowers the learning rate, PSNR-Y rises and LPIPS rises with it (λ = 0.1:
+  about 29.7 dB / 0.111 around 10k iterations, 30.0 dB / 0.113 at 30k). Selecting by LPIPS
+  therefore picks mid-training checkpoints. With the last checkpoints λ = 0.01 would beat
+  λ = 0.1 on both metrics (30.16 dB / 0.1127 vs 30.03 dB / 0.1131); the rule was fixed
+  with LPIPS-selected checkpoints and is kept as fixed.
+
+The perceptual runs take 195 ms per iteration on an L4 with three runs sharing the GPU (13×
+the L1 runs), about 1 h 50 min per run including validation.
+
 ## Committed artefacts
 
 `--export` copies the finished run into the repository:

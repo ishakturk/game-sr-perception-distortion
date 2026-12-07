@@ -7,7 +7,7 @@ method: espcn_vgg_rgb
 
 loss:
   l1: 1.0
-  vgg: 0.1             # λ: PROVISIONAL, replaced by the value chosen in the sweep
+  vgg: 0.1             # λ chosen by the sweep rule (results/sweep/vgg_lambda.csv)
 
 loss_options:
   vgg:
