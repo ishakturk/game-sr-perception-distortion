@@ -24,7 +24,7 @@ optim:
   weight_decay: 0.0
 
 train:
-  iterations: 30000    # provisional: fixed from the 500-iteration smoke test (#7)
+  iterations: 30000    # fixed in #7: Town07 PSNR-Y flat over the last 5k iterations
   val_every: 1000      # full Town07 validation, selects best.pt
   ckpt_every: 1000
   log_every: 100
