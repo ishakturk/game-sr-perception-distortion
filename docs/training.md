@@ -249,6 +249,39 @@ and #12:
   the first 1,000 iterations in all three runs), so which of the two changes, the 4× learning
   rate or β₁ = 0.5, prevents the collapse is not isolated.
 
+### Runs with λ_adv = 0.1
+
+Town07, seeds 0, 1, 2, mean ± std (`results/train/espcn_gan_*/seed*/history.json`). The
+committed checkpoint is the LPIPS-selected one; the last checkpoint (5,000) is listed for
+comparison. The L1 starting points are at 30.32 – 30.33 dB and LPIPS 0.135 – 0.138.
+
+| Method | Selected iterations | PSNR-Y, dB | LPIPS | ρ | Last: PSNR-Y, dB | Last: LPIPS | Last: ρ |
+|---|---|---|---|---|---|---|---|
+| `espcn_gan_rgb` | 2.5k, 3k, 2k | 29.875 ± 0.094 | 0.1187 ± 0.0073 | 0.327 ± 0.087 | 29.867 ± 0.106 | 0.1240 ± 0.0052 | 0.389 ± 0.088 |
+| `espcn_gan_rgbd` | 2.5k, 3.5k, 3k | 29.709 ± 0.042 | 0.1241 ± 0.0010 | 0.495 ± 0.035 | 29.764 ± 0.036 | 0.1288 ± 0.0033 | 0.488 ± 0.023 |
+
+- Seed 0 of `espcn_gan_rgb` reproduces the sweep run with λ_adv = 0.1 exactly (iteration
+  2,500, 29.984 dB, LPIPS 0.1272, ρ 0.239), as the perceptual runs did.
+- **No collapse in any run.** D(y) never falls below 0.499 and ends at 0.515 – 0.524, D(G(x))
+  at 0.479 – 0.486. The generator's training L1 peaks at 0.0158, against 0.039 in the
+  collapsing run of the first sweep. The training loss rises slowly (0.083 → 0.088) as the
+  discriminator gets better. The selected and the last checkpoints differ by at most
+  0.09 dB and 0.008 LPIPS.
+- **Seed 0, on which λ_adv was chosen, is the mildest run.** It gains 0.008 LPIPS over its L1
+  start and reaches ρ 0.24, whereas RGB seeds 1 and 2 gain 0.021 and reach ρ 0.33 – 0.41. This
+  inflates the RGB standard deviation; it does not change the choice of λ_adv, which was
+  already the largest value of the grid.
+- **Against the perceptual loss** (LPIPS-selected checkpoints, Town07): at a similar PSNR-Y
+  (RGB 29.88 vs 29.81 dB), L1 + 0.1·VGG reaches a lower LPIPS (0.110 vs 0.119), while the
+  adversarial runs restore much more high-frequency energy (ρ 0.33 – 0.49, against 0.13 for
+  L1). Whether that energy is detail or noise is a question for the test-set evaluation
+  and the visual comparison (#10, #12).
+- With depth, the selected checkpoints have a higher ρ (0.49 vs 0.33), 0.17 dB lower PSNR-Y
+  and a higher LPIPS, and agree more closely across seeds. With three seeds and RGB seed 0 as an outlier,
+  this is not yet a depth effect; the test set decides.
+- Cost: 80 ms per iteration with three runs sharing the L4, about 13 minutes per run
+  including validation (about an eighth of a perceptual run).
+
 ## Committed artefacts
 
 `--export` copies the finished run into the repository:
