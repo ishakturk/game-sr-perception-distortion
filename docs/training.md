@@ -321,10 +321,10 @@ camera and scene are nearly the same, and every depth map is used once. If depth
 
 | Method | `real` PSNR-Y / LPIPS / ρ | `zero` Δ PSNR-Y / Δ LPIPS | `shuffled` Δ PSNR-Y / Δ LPIPS |
 |---|---|---|---|
-| `espcn_l1_rgbd` (log depth) | 30.330 ± 0.001 / 0.1359 ± 0.0017 / 0.130 | −0.030 / +0.0018 | −0.000 / +0.0056 |
-| `espcn_l1_rgbd_lindepth` | 30.337 ± 0.006 / 0.1355 ± 0.0012 / 0.130 | +0.001 / +0.0020 | −0.009 / +0.0075 |
-| `espcn_vgg_rgbd` | 29.651 ± 0.164 / 0.1111 ± 0.0008 / 0.585 | −0.099 / −0.0009 | +0.000 / +0.0118 |
-| `espcn_gan_rgbd` | 29.709 ± 0.042 / 0.1241 ± 0.0010 / 0.495 | +0.233 / −0.0083 | −0.031 / +0.0381 |
+| `espcn_l1_rgbd` (log depth) | 30.330 ± 0.001 / 0.1359 ± 0.0017 / 0.130 | −0.030 / +0.0018 | −0.000 / +0.0055 |
+| `espcn_l1_rgbd_lindepth` | 30.337 ± 0.006 / 0.1355 ± 0.0012 / 0.130 | +0.001 / +0.0019 | −0.009 / +0.0075 |
+| `espcn_vgg_rgbd` | 29.651 ± 0.164 / 0.1111 ± 0.0008 / 0.585 | −0.099 / −0.0008 | +0.000 / +0.0118 |
+| `espcn_gan_rgbd` | 29.709 ± 0.042 / 0.1241 ± 0.0010 / 0.495 | +0.233 / −0.0083 | −0.031 / +0.0382 |
 
 The `real` rows reproduce the numbers of the training runs, so the check scores the same
 checkpoints the same way.
