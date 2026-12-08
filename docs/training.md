@@ -316,6 +316,37 @@ camera and scene are nearly the same, and every depth map is used once. If depth
   python -m gamesr.predict --checkpoint "checkpoints/espcn_*rgbd*/seed*.pt" --split test       --depth real zero shuffled
   ```
 
+**Town07 results** (`results/ablation/depth_usage_town07.csv`, the selected checkpoints, seeds
+0-2, mean ± std; Δ is the mode minus `real`):
+
+| Method | `real` PSNR-Y / LPIPS / ρ | `zero` Δ PSNR-Y / Δ LPIPS | `shuffled` Δ PSNR-Y / Δ LPIPS |
+|---|---|---|---|
+| `espcn_l1_rgbd` (log depth) | 30.330 ± 0.001 / 0.1359 ± 0.0017 / 0.130 | −0.030 / +0.0018 | −0.000 / +0.0056 |
+| `espcn_l1_rgbd_lindepth` | 30.337 ± 0.006 / 0.1355 ± 0.0012 / 0.130 | +0.001 / +0.0020 | −0.009 / +0.0075 |
+| `espcn_vgg_rgbd` | 29.651 ± 0.164 / 0.1111 ± 0.0008 / 0.585 | −0.099 / −0.0009 | +0.000 / +0.0118 |
+| `espcn_gan_rgbd` | 29.709 ± 0.042 / 0.1241 ± 0.0010 / 0.495 | +0.233 / −0.0083 | −0.031 / +0.0381 |
+
+The `real` rows reproduce the numbers of the training runs, so the check scores the same
+checkpoints the same way.
+
+- **Normalisation does not matter.** Linear depth ends where log depth does (+0.007 dB,
+  −0.0004 LPIPS), within the seed spread. Its `zero` mode leaves PSNR-Y unchanged, because with
+  linear depth almost the whole scene already sits near 0.
+- **Depth hardly moves PSNR-Y.** A wrong depth map (`shuffled`) changes PSNR-Y by at most
+  0.03 dB for every loss: depth does not steer the low-frequency content that PSNR measures.
+- **The perceptual models rely on depth more.** `shuffled` raises LPIPS by 0.006 (L1), 0.012
+  (VGG) and 0.038 (GAN), in every seed: the stronger the perceptual term, the more the network
+  uses depth to decide where to put texture, and wrong depth puts it in the wrong place (ρ stays
+  the same).
+- **The GAN RGB-D model is better without depth.** `zero` makes it better on both axes in all
+  three seeds (+0.23 dB, −0.008 LPIPS) and halves ρ (0.495 → 0.268). With depth it adds texture
+  that LPIPS does not reward; this is the excess ρ of the RGB-D GAN runs over the RGB ones
+  (0.495 against 0.327). A zero channel is a test-time manipulation, not a method of the study,
+  so it stays an ablation finding and is not selected.
+- `espcn_vgg_rgbd` in `zero` changes PSNR-Y by −0.09, +0.18 and −0.39 dB in seeds 0-2: the
+  sign depends on the seed, while its LPIPS is slightly lower in every seed (−0.0005 to
+  −0.0012).
+
 **λ curve.** `python -m gamesr.ablation lambda-curve --lang en tr` draws both λ sweeps (Town07,
 RGB, seed 0) in the perception-distortion plane from the committed sweep CSVs:
 `results/ablation/lambda_curve.png` (English) and `lambda_curve_tr.png` (Turkish, decimal
