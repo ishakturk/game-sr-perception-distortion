@@ -86,7 +86,8 @@ pytest
 ```
 
 The dataset layout, file formats and download command are documented in
-[`docs/data.md`](docs/data.md).
+[`docs/data.md`](docs/data.md); training, checkpoints and predictions in
+[`docs/training.md`](docs/training.md).
 
 ## Team
 

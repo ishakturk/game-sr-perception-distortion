@@ -1,0 +1,7 @@
+# ESPCN trained with L1 on RGB + log-normalised depth (issue #7). Seeds 0, 1, 2.
+# Identical to espcn_l1_rgb except for the input; depth_norm: log (gamesr.data.normalize_depth).
+base: espcn_l1_rgb.yaml
+method: espcn_l1_rgbd
+
+model:
+  inputs: rgbd         # 4 input channels
