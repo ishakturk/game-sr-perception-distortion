@@ -114,3 +114,20 @@ def test_worst_figure_renders(tmp_path, cache):
                            tmp_path / "results", size=16)
     assert [p.name for p in paths] == ["worst_espcn_gan_rgb_logrho_en.jpg", "worst_espcn_gan_rgb_logrho_tr.jpg"]
     assert all(p.stat().st_size > 0 for p in paths)
+
+
+def test_region_sums_match_region_metrics():
+    rng = np.random.default_rng(3)
+    gt = rng.uniform(0, 1, (H, W, 3))
+    pred = np.clip(gt + rng.normal(0, 0.05, gt.shape), 0, 1)
+    seg, depth = _seg_depth()
+    ref = M.region_metrics(pred, gt, A.region_masks(seg, depth))
+    sums = M.region_sums(pred, gt, A.region_codes(seg, depth), A.N_CODES)
+    for name, sel in A.REGIONS.items():
+        got = M.metrics_from_sums(*(sums @ torch.as_tensor(sel, dtype=torch.float64)).tolist())
+        assert got["n"] == ref[name]["n"], name
+        for k in ("psnr", "sobel", "rho", "e_pred", "e_gt"):
+            if math.isnan(ref[name][k]):
+                assert math.isnan(got[k]), (name, k)
+            else:
+                assert got[k] == pytest.approx(ref[name][k], rel=1e-10), (name, k)

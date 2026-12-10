@@ -403,6 +403,44 @@ def region_metrics(pred, gt, masks: dict, scale: int = SCALE, crop: int | None =
     return out
 
 
+def region_sums(pred, gt, codes, n_codes: int, scale: int = SCALE, crop: int | None = None) -> torch.Tensor:
+    r"""Per-code sums for :func:`region_metrics` in one pass (fast path of issue #11).
+
+    ``codes`` is an integer map ``(H, W)`` in ``[0, n_codes)``; every region is a set of codes.
+    Returns a CPU float64 tensor ``(5, n_codes)`` with rows ``n``, ``sse``, ``sobel_sum``,
+    ``e_pred``, ``e_gt`` over the border-cropped pixels of each code (definitions as in
+    :func:`region_metrics`).
+    """
+    crop = scale if crop is None else crop
+    p, g, _ = _prepare(pred, gt, None)
+    c = torch.as_tensor(codes, device=p.device).long()
+    if tuple(c.shape) != tuple(p.shape[-2:]):
+        raise ValueError(f"codes shape {tuple(c.shape)} does not match image {tuple(p.shape[-2:])}")
+    c = _crop(c, crop).reshape(-1)
+    lp, lg = rgb_to_luma(p), rgb_to_luma(g)
+    maps = [
+        _crop((rgb_to_y(p) - rgb_to_y(g)) ** 2, crop),
+        _crop((sobel_magnitude(lp) - sobel_magnitude(lg)).abs(), crop),
+        _crop(highpass(lp, scale) ** 2, crop),
+        _crop(highpass(lg, scale) ** 2, crop),
+    ]
+    rows = [torch.bincount(c, minlength=n_codes).to(maps[0].dtype)]
+    rows += [torch.bincount(c, weights=m.reshape(-1), minlength=n_codes) for m in maps]
+    return torch.stack(rows).double().cpu()
+
+
+def metrics_from_sums(n, sse, sobel_sum, e_pred, e_gt) -> dict:
+    """PSNR, Sobel error and rho of a region from its sums (``nan`` for an empty region)."""
+    n = int(round(n))
+    mse = sse / n if n else math.nan
+    return {
+        "psnr": math.nan if not n else (math.inf if mse == 0 else 10.0 * math.log10(1.0 / mse)),
+        "sobel": sobel_sum / n if n else math.nan,
+        "rho": e_pred / e_gt if n and e_gt > 0 else math.nan,
+        "n": n, "sse": sse, "sobel_sum": sobel_sum, "e_pred": e_pred, "e_gt": e_gt,
+    }
+
+
 # --------------------------------------------------------------------------- all at once
 
 

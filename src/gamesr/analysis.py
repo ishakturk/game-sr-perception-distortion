@@ -77,37 +77,81 @@ def _erode(m: torch.Tensor, r: int) -> torch.Tensor:
     return ~_dilate(~m, r)
 
 
-def thin_mask(seg, open_px: int = THIN_OPEN_PX, dilate_px: int = THIN_DILATE_PX) -> torch.Tensor:
+def _tensor(x, dtype, device) -> torch.Tensor:
+    if isinstance(x, torch.Tensor):
+        return x.to(device=device, dtype=dtype)
+    return torch.as_tensor(np.array(x), device=device).to(dtype)
+
+
+def thin_mask(seg, open_px: int = THIN_OPEN_PX, dilate_px: int = THIN_DILATE_PX, device=None) -> torch.Tensor:
     """Pole / traffic light / traffic sign pixels narrower than ``open_px``, dilated."""
-    seg = torch.as_tensor(np.array(seg))
-    m = torch.isin(seg, torch.tensor(sorted(THIN_CLASS_IDS.values()), dtype=seg.dtype))
+    seg = _tensor(seg, torch.uint8, device)
+    m = torch.isin(seg, torch.tensor(sorted(THIN_CLASS_IDS.values()), dtype=seg.dtype, device=seg.device))
     r = open_px // 2
     thick = _dilate(_erode(m, r), r)  # opening: what a (2r+1) square fits into
     return _dilate(m & ~thick, dilate_px)
 
 
-def sky_mask(seg, depth) -> torch.Tensor:
-    seg, depth = torch.as_tensor(np.array(seg)), torch.as_tensor(np.array(depth, dtype=np.float32))
+def sky_mask(seg, depth, device=None) -> torch.Tensor:
+    seg, depth = _tensor(seg, torch.uint8, device), _tensor(depth, torch.float32, device)
     return (seg == SKY_ID) | (depth >= SKY_DEPTH_M)
+
+
+# Every pixel gets one region code: bits 0-2 the depth bin (7 = sky), bit 3 thin, bit 4 distant.
+N_CODES = 32
+_SKY_CODE, _THIN_BIT, _DISTANT_BIT = 7, 8, 16
+
+
+def region_codes(seg, depth, edges=DEPTH_BINS, quantile: float = DISTANT_QUANTILE, device=None) -> torch.Tensor:
+    """Region code map ``(H, W)`` uint8 of one frame (see :data:`REGIONS`)."""
+    assert len(edges) - 1 <= _SKY_CODE, "at most 7 depth bins"
+    depth = _tensor(depth, torch.float32, device)
+    sky = sky_mask(seg, depth, depth.device)
+    ground = ~sky
+    code = torch.full(depth.shape, _SKY_CODE, dtype=torch.uint8, device=depth.device)
+    for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        code[ground & (depth >= a) & (depth < b)] = k
+    code[thin_mask(seg, device=depth.device)] += _THIN_BIT
+    if ground.any():
+        far = torch.quantile(depth[ground][:: max(1, int(ground.sum()) // 1_000_000)], quantile)
+        code[ground & (depth >= far)] += _DISTANT_BIT
+    return code
+
+
+def _regions(edges=DEPTH_BINS) -> dict[str, np.ndarray]:
+    """``{region: bool vector over the codes}``."""
+    c = np.arange(N_CODES)
+    b = c & 7
+    out = {"all": np.ones(N_CODES, bool), "non_sky": b != _SKY_CODE, "sky": b == _SKY_CODE,
+           "thin": (c & _THIN_BIT) > 0, "distant": (c & _DISTANT_BIT) > 0}
+    out.update({name: b == k for k, name in enumerate(bin_names(edges))})
+    return out
+
+
+REGIONS = _regions()
 
 
 def region_masks(seg, depth, edges=DEPTH_BINS, quantile: float = DISTANT_QUANTILE) -> dict:
     """All regions of one frame: ``{name: bool tensor (H, W) or None}`` (``None`` = all)."""
-    depth = torch.as_tensor(np.array(depth, dtype=np.float32))
-    sky = sky_mask(seg, depth)
-    ground = ~sky
-    masks = {"all": None, "non_sky": ground, "sky": sky, "thin": thin_mask(seg)}
-    if ground.any():
-        far = torch.quantile(depth[ground][:: max(1, int(ground.sum()) // 1_000_000)], quantile)
-        masks["distant"] = ground & (depth >= far)
-    else:
-        masks["distant"] = ground
-    for name, a, b in zip(bin_names(edges), edges[:-1], edges[1:]):
-        masks[name] = ground & (depth >= a) & (depth < b)
-    return masks
+    code = region_codes(seg, depth, edges, quantile).long()
+    return {name: None if name == "all" else torch.as_tensor(sel)[code] for name, sel in _regions(edges).items()}
 
 
 # --------------------------------------------------------------------------- per-region metrics
+
+_CODE_CACHE: dict = {}
+
+
+def _frame_codes(ds, n, device) -> list[torch.Tensor]:
+    """Region codes of the first ``n`` frames, computed once per process (CPU uint8)."""
+    key = (str(ds.cache_dir), ds.split, n)
+    if key not in _CODE_CACHE:
+        a = ds.arrays
+        if "hr_seg" not in a or "hr_depth" not in a:
+            raise SystemExit(f"the {ds.split} cache has no HR segmentation / depth (only val and test do)")
+        _CODE_CACHE.clear()
+        _CODE_CACHE[key] = [region_codes(a["hr_seg"][i], a["hr_depth"][i], device=device).cpu() for i in range(n)]
+    return _CODE_CACHE[key]
 
 
 def score_regions(method, seed, source, split="val", cache_dir=None, device=None, limit=None) -> list[dict]:
@@ -115,18 +159,17 @@ def score_regions(method, seed, source, split="val", cache_dir=None, device=None
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     use_depth, depth_norm, fn = E._predictor(source, device)
     ds, n = E._frames(split, cache_dir, use_depth, depth_norm, limit)
-    a = ds.arrays
-    if "hr_seg" not in a or "hr_depth" not in a:
-        raise SystemExit(f"the {split} cache has no HR segmentation / depth (only val and test do)")
+    codes = _frame_codes(ds, n, device)
+    sel = {name: torch.as_tensor(v, dtype=torch.float64) for name, v in REGIONS.items()}
     rows = []
     with torch.inference_mode():
         for i in range(n):
             item = ds[i]
             lr = torch.from_numpy(item["lr"])[None].to(device)
             hr = torch.from_numpy(item["hr"]).to(device)
-            masks = {k: (None if v is None else v.to(device))
-                     for k, v in region_masks(a["hr_seg"][i], a["hr_depth"][i]).items()}
-            for region, vals in M.region_metrics(E._quantise(fn(lr)), hr, masks).items():
+            sums = M.region_sums(E._quantise(fn(lr)), hr, codes[i].to(device), N_CODES)
+            for region, s in sel.items():
+                vals = M.metrics_from_sums(*(sums @ s).tolist())
                 rows.append({"split": split, "method": method, "seed": seed,
                              "frame_id": item["frame_id"], "region": region, **vals})
     return rows
@@ -325,7 +368,7 @@ def worst_figure(split, method, criterion, frames, cache_dir=None, device=None, 
             for m, (use_depth, _, fn) in preds.items():
                 lr = torch.from_numpy((rgbd if use_depth else rgb)[i]["lr"][: 4 if use_depth else 3])[None]
                 out[m] = E._quantise(fn(lr.to(device)))
-            sky = sky_mask(rgb.arrays["hr_seg"][i], rgb.arrays["hr_depth"][i])
+            sky = sky_mask(rgb.arrays["hr_seg"][i], rgb.arrays["hr_depth"][i], device)
             y, x = crop_centre(out[method], hr, sky, criterion, size)
             rmap = np.log2(M.hf_ratio_map(out[method], hr))
             lr_np = rgb[i]["lr"][:3].transpose(1, 2, 0)
