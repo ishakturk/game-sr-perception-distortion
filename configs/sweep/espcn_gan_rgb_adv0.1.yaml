@@ -1,0 +1,7 @@
+# λ_adv sweep for the adversarial fine-tuning (issue #9): RGB input, seed 0, Town07 only.
+# Every sweep run is kept for the perception-distortion curve (#12).
+base: ../espcn_gan_rgb.yaml
+method: espcn_gan_rgb_adv0.1
+
+loss:
+  adv: 0.1

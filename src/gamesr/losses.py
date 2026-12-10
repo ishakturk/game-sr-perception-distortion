@@ -15,11 +15,23 @@ as in ESRGAN, Wang et al. 2018), with C_l·H_l·W_l its size, and N the ImageNet
 (x − μ) / σ. Per-term options come from the config's ``loss_options``, e.g.
 ``loss_options: {vgg: {layer: conv5_4, distance: l1, amp: true}}``; ``amp`` runs the VGG
 features in bfloat16 on the GPU (tensor cores), the distance itself stays in float32.
+
+Adversarial fine-tuning (#9) adds ``adv: λ_adv`` to the loss with a PatchGAN discriminator D
+(``gamesr.models.PatchDiscriminator``, logits D(·), σ the sigmoid) in the non-saturating
+formulation of Goodfellow et al. (2014), averaged over the patch logits:
+
+    L_D   = −E[log σ(D(y))] − E[log(1 − σ(D(ŷ)))]
+    L_adv = −E[log σ(D(ŷ))]
+    L_G   = L1(ŷ, y) + λ_adv · L_adv
+
+The ``adv`` term is not part of :class:`CompositeLoss`: it needs the discriminator, so
+``gamesr.train`` adds it (:func:`generator_adv_loss`, :func:`discriminator_loss`).
 """
 
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -89,6 +101,18 @@ class VGGLoss(nn.Module):
 
 
 TERMS = {"l1": L1Loss, "vgg": VGGLoss}
+ADVERSARIAL = "adv"  # loss key of the adversarial term, handled by gamesr.train
+
+
+def generator_adv_loss(fake_logits: torch.Tensor) -> torch.Tensor:
+    """Non-saturating generator loss −E[log σ(D(ŷ))]."""
+    return F.binary_cross_entropy_with_logits(fake_logits, torch.ones_like(fake_logits))
+
+
+def discriminator_loss(real_logits: torch.Tensor, fake_logits: torch.Tensor) -> torch.Tensor:
+    """−E[log σ(D(y))] − E[log(1 − σ(D(ŷ)))]."""
+    return (F.binary_cross_entropy_with_logits(real_logits, torch.ones_like(real_logits))
+            + F.binary_cross_entropy_with_logits(fake_logits, torch.zeros_like(fake_logits)))
 
 
 class CompositeLoss(nn.Module):

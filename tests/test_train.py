@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from pathlib import Path
@@ -120,6 +121,26 @@ def test_resumed_run_matches_an_uninterrupted_one(tmp_path, cache):
         [v["val_psnr_y"] for v in b["history"]["val"]])
 
 
+def test_resume_with_another_config_is_refused(tmp_path, cache):
+    run_dir = T.train(tiny(), 0, tmp_path, cache, "cpu", max_steps=3)
+    saved = (run_dir / "config.yaml").read_text()
+    changed = tiny()
+    changed["optim"]["betas"] = [0.5, 0.999]
+    with pytest.raises(ValueError, match="optim"):
+        T.train(changed, 0, tmp_path, cache, "cpu")
+    assert (run_dir / "config.yaml").read_text() == saved  # the folder is left as it was
+    T.train(tiny(val_every=2, log_every=3), 0, tmp_path, cache, "cpu")  # validation cadence may change
+
+
+def test_config_changes_skips_keys_a_run_predates():
+    cfg = tiny()
+    saved = copy.deepcopy(cfg)
+    del saved["disc"], saved["train"]["init"]
+    assert T.config_changes(saved, cfg) == []
+    saved["train"]["iterations"] = 7
+    assert T.config_changes(saved, cfg) == ["train.iterations"]
+
+
 def test_finished_run_is_not_retrained(tmp_path, cache, capsys):
     T.train(tiny(), 0, tmp_path / "runs", cache, "cpu")
     capsys.readouterr()
@@ -209,7 +230,7 @@ def test_committed_vgg_and_sweep_configs():
     strip = lambda c: {k: v for k, v in c.items() if k not in ("method", "model")}  # noqa: E731
     assert strip(rgb) == strip(rgbd) and rgbd["model"]["inputs"] == "rgbd"
 
-    sweep = {p.stem: T.load_config(p) for p in sorted((CONFIGS / "sweep").glob("*.yaml"))}
+    sweep = {p.stem: T.load_config(p) for p in sorted((CONFIGS / "sweep").glob("espcn_vgg_*.yaml"))}
     assert sorted(float(c["loss"]["vgg"]) for c in sweep.values()) == [0.01, 0.1, 1.0]
     for name, cfg in sweep.items():
         assert cfg["method"] == name and cfg["model"]["inputs"] == "rgb"
@@ -256,3 +277,86 @@ def test_score_checkpoint(tmp_path, cache, random_lpips):
     history = json.loads((run_dir / "history.json").read_text())
     assert score["val_psnr_y"] == pytest.approx(history["val"][-1]["val_psnr_y"])
     assert np.isfinite(score["val_lpips"]) and (score["method"], score["seed"]) == ("tiny_rgb", 0)
+    assert np.isfinite(score["val_rho"]) and score["val_rho"] > 0
+
+
+# --- adversarial fine-tuning (#9) --------------------------------------------------------
+
+def test_committed_gan_and_sweep_configs():
+    rgb = T.load_config(CONFIGS / "espcn_gan_rgb.yaml")
+    rgbd = T.load_config(CONFIGS / "espcn_gan_rgbd.yaml")
+    assert rgb["loss"]["l1"] == 1.0 and rgb["loss"]["adv"] > 0
+    assert (rgb["train"]["select"], rgb["train"]["val_lpips"], rgb["train"]["val_rho"]) == ("lpips", True, True)
+    strip = lambda c: {k: v for k, v in c.items() if k not in ("method", "model")}  # noqa: E731
+    assert strip(rgb) == strip(rgbd) and rgbd["model"]["inputs"] == "rgbd"
+    # every seed starts from the committed L1 model of the same input and seed
+    for cfg, l1 in ((rgb, "espcn_l1_rgb"), (rgbd, "espcn_l1_rgbd")):
+        for seed in (0, 1, 2):
+            init = T.init_checkpoint(cfg, seed)
+            assert init == T.REPO / "checkpoints" / l1 / f"seed{seed}.pt"
+            if init.is_file():
+                meta = torch.load(init, map_location="cpu", weights_only=True)
+                assert (meta["method"], meta["seed"]) == (l1, seed)
+                assert meta["config"]["model"] == cfg["model"]
+
+    sweep = {p.stem: T.load_config(p) for p in sorted((CONFIGS / "sweep").glob("espcn_gan_*.yaml"))}
+    assert sorted(float(c["loss"]["adv"]) for c in sweep.values()) == [0.001, 0.01, 0.1]
+    for name, cfg in sweep.items():
+        assert cfg["method"] == name and cfg["model"]["inputs"] == "rgb"
+        assert {k: v for k, v in cfg.items() if k not in ("method", "loss")} ==             {k: v for k, v in rgb.items() if k not in ("method", "loss")}
+
+
+def test_adv_needs_a_pixel_term():
+    with pytest.raises(ValueError, match="adv"):
+        T.load_config(CONFIGS / "espcn_gan_rgb.yaml", ["loss={adv: 0.1}"])
+
+
+def tiny_gan(l1_run_dir, inputs="rgb", **train):
+    cfg = tiny(inputs, val_lpips=True, val_rho=True, select="lpips",
+               init=str(l1_run_dir.parent / "seed{seed}" / "best.pt"), **train)
+    cfg["method"] = f"tiny_gan_{inputs}"
+    cfg["loss"] = {"l1": 1.0, "adv": 0.01}
+    cfg["disc"]["widths"] = [8, 16]
+    return cfg
+
+
+def test_gan_finetune_starts_from_the_init_checkpoint(tmp_path, cache, random_lpips):
+    l1_dir = T.train(tiny(), 0, tmp_path / "l1", cache, "cpu")
+    run_dir = T.train(tiny_gan(l1_dir), 0, tmp_path, cache, "cpu")
+    history = json.loads((run_dir / "history.json").read_text())
+    l1_best = torch.load(l1_dir / "best.pt", weights_only=True)
+    assert history["init"]["method"] == "tiny_rgb" and history["init"]["seed"] == 0
+    assert history["params_disc"] > 0
+    # iteration 0 is the L1 model: same Town07 PSNR-Y as its own validation
+    first = history["val"][0]
+    assert first["iteration"] == 0
+    assert first["val_psnr_y"] == pytest.approx(l1_best["val_psnr_y"], abs=1e-4)
+    assert {"val_lpips", "val_rho"} <= set(first)
+    # adversarial terms and discriminator outputs are logged
+    assert {"loss_l1", "loss_adv", "loss_d", "d_real", "d_fake"} <= set(history["train"][0])
+    assert 0 < history["train"][0]["d_real"] < 1
+    # best.pt is a fine-tuned generator, never the starting point
+    assert history["best"]["iteration"] > 0
+    meta = torch.load(run_dir / "best.pt", weights_only=True)
+    assert meta["method"] == "tiny_gan_rgb" and meta["iteration"] == history["best"]["iteration"]
+    model, _ = load_model(run_dir / "best.pt")
+    assert model.in_channels == 3
+
+
+def test_gan_resumed_run_matches_an_uninterrupted_one(tmp_path, cache, random_lpips):
+    l1_dir = T.train(tiny(), 0, tmp_path / "l1", cache, "cpu")
+    a = T.train(tiny_gan(l1_dir), 0, tmp_path / "a", cache, "cpu")
+    T.train(tiny_gan(l1_dir), 0, tmp_path / "b", cache, "cpu", max_steps=3)
+    b = T.train(tiny_gan(l1_dir), 0, tmp_path / "b", cache, "cpu")
+    sa, sb = (torch.load(d / "last.pt", weights_only=False) for d in (a, b))
+    for key in ("model", "disc"):
+        for k in sa[key]:
+            torch.testing.assert_close(sa[key][k], sb[key][k])
+    ha, hb = (json.loads((d / "history.json").read_text()) for d in (a, b))
+    assert [v["val_psnr_y"] for v in ha["val"]] == pytest.approx([v["val_psnr_y"] for v in hb["val"]])
+
+
+def test_init_checkpoint_must_match_the_model(tmp_path, cache, random_lpips):
+    l1_dir = T.train(tiny(), 0, tmp_path / "l1", cache, "cpu")
+    with pytest.raises(ValueError, match="model"):
+        T.train(tiny_gan(l1_dir, inputs="rgbd"), 0, tmp_path, cache, "cpu")

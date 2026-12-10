@@ -79,3 +79,17 @@ def test_composite_loss_weights_and_terms(vgg):
     total, parts = loss(pred, target)
     assert set(parts) == {"l1", "vgg"}
     torch.testing.assert_close(total, parts["l1"] + 0.5 * parts["vgg"])
+
+
+def test_adversarial_losses_non_saturating():
+    import math
+
+    zeros = torch.zeros(2, 1, 4, 4)
+    assert float(L.generator_adv_loss(zeros)) == pytest.approx(math.log(2))
+    assert float(L.discriminator_loss(zeros, zeros)) == pytest.approx(2 * math.log(2))
+    big = torch.full((2, 1, 4, 4), 20.0)
+    assert float(L.discriminator_loss(big, -big)) < 1e-6  # D separates real and fake
+    assert float(L.generator_adv_loss(-big)) > 19  # non-saturating: large loss, not ~0
+    fake = torch.zeros(1, 1, 2, 2, requires_grad=True)
+    L.generator_adv_loss(fake).backward()
+    assert (fake.grad < 0).all()  # the generator pushes D(G(x)) up
