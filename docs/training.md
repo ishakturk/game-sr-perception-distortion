@@ -38,12 +38,13 @@ python -m gamesr.train --config configs/espcn_l1_rgb.yaml --seed 0 \
 | Optimiser | Adam (β = 0.9, 0.999), learning rate 1e-3, cosine decay to 1e-5 |
 | Iterations | 30,000 (see *Iteration budget*) |
 | Validation | all 240 Town07 frames every 1,000 iterations |
-| Model selection | best validation PSNR-Y → `best.pt` |
+| Model selection (`train.select`) | best Town07 PSNR-Y for L1 runs, lowest Town07 LPIPS for perceptual runs → `best.pt` |
 
 Validation PSNR uses the usual SR protocol: luma Y = (65.481·R + 128.553·G + 24.966·B + 16)/255
 (BT.601), 2-pixel border crop, prediction quantised to 8 bits like the evaluated PNGs
-(`gamesr.train.psnr_y`). It is only used to select the checkpoint; the reported numbers come
-from `gamesr.metrics` (#4) through `gamesr.evaluate` (#10).
+(`gamesr.train.psnr_y`). Validation LPIPS uses AlexNet features (`lpips` package) on the same 8-bit
+prediction, inputs mapped to [-1, 1]. Both only select checkpoints and λ; the reported numbers
+come from `gamesr.metrics` (#4) through `gamesr.evaluate` (#10).
 
 A run folder `<runs>/<method>/seed<k>/` holds `last.pt` (full state, every 1,000
 iterations), `best.pt`, `history.json` and `config.yaml`. Running the same command again
@@ -70,6 +71,80 @@ for data; a full Town07 validation takes 11-14 s. A 30,000-iteration run takes a
 PSNR-Y gained 0.02-0.09 dB between 20k and 30k iterations and is flat afterwards, so the
 budget stays at 30,000 (the cosine schedule also brings the learning rate to its minimum).
 These validation numbers only select checkpoints; reported results come from #10.
+
+## Perceptual loss (#8)
+
+L = L1 + λ·L_VGG with L_VGG the mean absolute difference of VGG19 `conv5_4` features (before
+the ReLU, as in ESRGAN) of prediction and ground truth, ImageNet weights, frozen, ImageNet
+normalisation (`gamesr.losses.VGGLoss`; features in bfloat16 on the GPU, distance in float32). `conv5_4` is the deepest convolution: it compares
+textures and structure rather than pixels, which is what the perceptual loss should add on top
+of L1. The models train from scratch with the same schedule as the L1 runs; only the loss and
+the checkpoint selection (lowest Town07 LPIPS) change. The validation loss stays L1 for every
+run: VGG features of all 240 full Town07 frames would cost more than the training between two
+validations.
+
+| Config | Runs |
+|---|---|
+| `configs/sweep/espcn_vgg_rgb_lam{0.01,0.1,1}.yaml` | λ sweep: RGB, seed 0, Town07 only |
+| `configs/espcn_vgg_rgb.yaml`, `espcn_vgg_rgbd.yaml` | chosen λ, seeds 0, 1, 2 |
+
+**Selection rule for λ, fixed before the sweep was run:** on Town07, among
+λ ∈ {0.01, 0.1, 1}, take the λ with the lowest LPIPS whose PSNR-Y is at most 1 dB below
+`espcn_l1_rgb` seed 0 (λ = 0); if no λ qualifies, take the smallest λ. Plain "lowest LPIPS"
+would favour the largest λ by construction; the 1 dB budget keeps the chosen model a usable
+point on the perception-distortion curve, and every sweep point is reported in #12 anyway.
+
+The sweep summary (`gamesr.train.score_checkpoint`, notebook cell) scores the best checkpoint
+of every sweep run and of `espcn_l1_rgb` (λ = 0) on Town07 and writes
+`results/sweep/vgg_lambda.csv`; all sweep checkpoints are committed, as they form the
+perception-distortion curve of the ablation (#12).
+
+### Sweep result
+
+Town07, RGB, seed 0, best checkpoint of each run (`results/sweep/vgg_lambda.csv`):
+
+| λ | Checkpoint (iteration) | PSNR-Y, dB | LPIPS |
+|---|---|---|---|
+| 0 (`espcn_l1_rgb`) | 30,000 | 30.322 | 0.1348 |
+| 0.01 | 13,000 | 30.065 | 0.1107 |
+| **0.1** | 11,000 | 29.834 | **0.1103** |
+| 1 | 13,000 | 29.476 | 0.1147 |
+
+All three λ are within 1 dB of L1, and λ = 0.1 has the lowest LPIPS, so the rule selects
+**λ = 0.1** for `espcn_vgg_rgb` / `espcn_vgg_rgbd`. Two observations for the report and #12:
+
+- The margin over λ = 0.01 is 0.0004 LPIPS, a practical tie; most of the perceptual gain
+  (0.135 → 0.111) already comes with λ = 0.01 at a cost of 0.26 dB.
+- Within a run, the checkpoint also moves along the perception-distortion curve: while the
+  cosine schedule lowers the learning rate, PSNR-Y rises and LPIPS rises with it (λ = 0.1:
+  about 29.7 dB / 0.111 around 10k iterations, 30.0 dB / 0.113 at 30k). Selecting by LPIPS
+  therefore picks mid-training checkpoints. With the last checkpoints λ = 0.01 would beat
+  λ = 0.1 on both metrics (30.16 dB / 0.1127 vs 30.03 dB / 0.1131); the rule was fixed
+  with LPIPS-selected checkpoints and is kept as fixed.
+
+The perceptual runs take 195 ms per iteration on an L4 with three runs sharing the GPU (13×
+the L1 runs), about 1 h 50 min per run including validation.
+
+### Runs with λ = 0.1
+
+Town07, seeds 0, 1, 2, mean ± std (`results/train/espcn_vgg_*/seed*/history.json`). The
+committed checkpoint is the LPIPS-selected one; the last checkpoint (30k) is listed for
+comparison:
+
+| Method | Selected iterations | PSNR-Y, dB | LPIPS | Last: PSNR-Y, dB | Last: LPIPS |
+|---|---|---|---|---|---|
+| `espcn_vgg_rgb` | 11k, 12k, 13k | 29.812 ± 0.029 | 0.1104 ± 0.0008 | 30.032 ± 0.004 | 0.1129 ± 0.0002 |
+| `espcn_vgg_rgbd` | 15k, 11k, 8k | 29.651 ± 0.164 | 0.1111 ± 0.0008 | 30.029 ± 0.010 | 0.1128 ± 0.0001 |
+
+- Seed 0 of `espcn_vgg_rgb` reproduces the sweep run with λ = 0.1 exactly (same checkpoint,
+  same PSNR-Y and LPIPS), so a run is fully determined by its config and seed.
+- While the learning rate is high (up to ~15k iterations) the validation PSNR-Y of the
+  perceptual runs jumps by up to 2.5 dB between two evaluations, and the LPIPS minimum is
+  shallow: the selected checkpoint is typically only 0.001 – 0.003 LPIPS better than its
+  neighbours. Which mid-training checkpoint wins is therefore close to chance, and its
+  PSNR-Y varies across seeds, most visibly for RGB-D (29.53 – 29.84 dB). At the last
+  checkpoint all six runs agree to 0.02 dB and 0.0003 LPIPS.
+- As with L1, the depth channel does not change the validation numbers.
 
 ## Committed artefacts
 

@@ -1,0 +1,20 @@
+# ESPCN trained with L = L1 + λ·L_VGG on RGB input (issue #8). Seeds 0, 1, 2.
+# λ is chosen on Town07 with the sweep in configs/sweep/ (seed 0, RGB), by the rule fixed before
+# the sweep ran (docs/training.md): lowest LPIPS among the λ whose PSNR-Y is at most 1 dB below
+# espcn_l1_rgb seed 0; if none qualifies, the smallest λ.
+base: espcn_l1_rgb.yaml
+method: espcn_vgg_rgb
+
+loss:
+  l1: 1.0
+  vgg: 0.1             # λ chosen by the sweep rule (results/sweep/vgg_lambda.csv)
+
+loss_options:
+  vgg:
+    layer: conv5_4     # deepest VGG19 conv, before its ReLU (ESRGAN); ImageNet weights, frozen
+    distance: l1
+    amp: true          # bfloat16 VGG features on the GPU (tensor cores); loss in float32
+
+train:
+  val_lpips: true      # LPIPS (AlexNet) on all Town07 frames at every validation
+  select: lpips        # best.pt = lowest Town07 LPIPS (the objective of the perceptual loss)
