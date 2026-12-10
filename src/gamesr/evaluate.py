@@ -259,7 +259,11 @@ def _timing(path) -> dict:
 def _fmt(mean, std, digits):
     if math.isnan(mean):
         return "–"
-    return f"{mean:.{digits}f}" if math.isnan(std) else f"{mean:.{digits}f} ± {std:.{digits}f}"
+    if math.isnan(std):
+        return f"{mean:.{digits}f}"
+    if 0 < std < 10 ** -digits:  # show at least one significant digit of a small std
+        digits = min(6, math.ceil(-math.log10(std)))
+    return f"{mean:.{digits}f} ± {std:.{digits}f}"
 
 
 DIGITS = {"psnr": 2, "ssim": 4, "lpips": 4, "sobel": 4, "rho": 3}
