@@ -362,6 +362,47 @@ def hf_ratio_map(pred, gt, window: int = 32, scale: int = SCALE, eps: float = 1e
     return ((local_sum(ep) + eps) / (local_sum(eg) + eps)).cpu().numpy()
 
 
+# --------------------------------------------------------------------------- many regions at once
+
+
+def region_metrics(pred, gt, masks: dict, scale: int = SCALE, crop: int | None = None) -> dict[str, dict]:
+    r"""PSNR, Sobel error and :math:`\rho` of one frame over many regions (issue #11).
+
+    Same definitions as :func:`psnr`, :func:`sobel_edge_error` and :func:`hf_energy_ratio`
+    with ``mask=masks[name]``, but the per-pixel maps are computed once and only reduced per
+    region. Besides the metrics every entry holds the sums needed to pool regions over frames:
+    ``n`` (pixels after the border crop), ``sse`` (sum of squared Y errors), ``sobel_sum``,
+    ``e_pred`` and ``e_gt`` (high-frequency energies). A mask of ``None`` means all pixels;
+    an empty region gives ``nan`` metrics and ``n = 0``.
+    """
+    crop = scale if crop is None else crop
+    p, g, _ = _prepare(pred, gt, None)
+    se = _crop((rgb_to_y(p) - rgb_to_y(g)) ** 2, crop)[0, 0]
+    lp, lg = rgb_to_luma(p), rgb_to_luma(g)
+    sob = _crop((sobel_magnitude(lp) - sobel_magnitude(lg)).abs(), crop)[0, 0]
+    ep = _crop(highpass(lp, scale) ** 2, crop)[0, 0]
+    eg = _crop(highpass(lg, scale) ** 2, crop)[0, 0]
+    out = {}
+    for name, mask in masks.items():
+        m = _mask_tensor(mask, p.shape[-2:], p.device)
+        if m is None:
+            vals = [x.sum().item() for x in (se, sob, ep, eg)]
+            n = se.numel()
+        else:
+            m = _crop(m, crop)
+            n = int(m.sum().item())
+            vals = [x[m].sum().item() for x in (se, sob, ep, eg)] if n else [0.0] * 4
+        sse, sob_sum, e_p, e_g = vals
+        mse = sse / n if n else math.nan
+        out[name] = {
+            "psnr": math.nan if not n else (math.inf if mse == 0 else 10.0 * math.log10(1.0 / mse)),
+            "sobel": sob_sum / n if n else math.nan,
+            "rho": e_p / e_g if n and e_g > 0 else math.nan,
+            "n": n, "sse": sse, "sobel_sum": sob_sum, "e_pred": e_p, "e_gt": e_g,
+        }
+    return out
+
+
 # --------------------------------------------------------------------------- all at once
 
 
