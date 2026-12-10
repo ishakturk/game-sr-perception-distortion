@@ -121,18 +121,22 @@ def _checkpoint_inputs(path) -> str:
 
 
 def _predictor(source, device):
-    """``(use_depth, depth_norm, depth_mode, fn)`` with ``fn(lr (1,C,h,w)) -> sr (1,3,H,W)`` in
-    [0, 1]. ``source`` is a classical method name, a checkpoint path, or ``(path, depth_mode)``
-    (:func:`with_depth_modes`)."""
+    """``(use_depth, depth_norm, fn)`` with ``fn(lr (1,C,h,w)) -> sr (1,3,H,W)`` in [0, 1].
+    ``source`` is a classical method name, a checkpoint path, or ``(path, depth_mode)``
+    (:func:`with_depth_modes`; the mode is read with :func:`_depth_mode`)."""
     if isinstance(source, str):
         from .baselines import get_method
 
-        return False, "log", "real", get_method(source)
+        return False, "log", get_method(source)
     from .models import load_model
 
-    path, depth_mode = source if isinstance(source, tuple) else (source, "real")
-    model, meta = load_model(path, device)
-    return model.in_channels == 4, meta["config"]["data"]["depth_norm"], depth_mode, model.upscale
+    model, meta = load_model(source[0] if isinstance(source, tuple) else source, device)
+    return model.in_channels == 4, meta["config"]["data"]["depth_norm"], model.upscale
+
+
+def _depth_mode(source) -> str:
+    """Test-time depth mode of a source: ``real`` unless it is ``(path, mode)``."""
+    return source[1] if isinstance(source, tuple) else "real"
 
 
 def _quantise(sr: torch.Tensor) -> torch.Tensor:
@@ -155,8 +159,8 @@ def score_source(method, seed, source, split, cache_dir=None, device=None, limit
                  with_lpips=True) -> list[dict]:
     """Per-image metrics of one (method, seed), computed on the fly."""
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    use_depth, depth_norm, depth_mode, fn = _predictor(source, device)
-    ds, n = _frames(split, cache_dir, use_depth, depth_norm, limit, depth_mode)
+    use_depth, depth_norm, fn = _predictor(source, device)
+    ds, n = _frames(split, cache_dir, use_depth, depth_norm, limit, _depth_mode(source))
     rows = []
     with torch.inference_mode():
         for i in range(n):
