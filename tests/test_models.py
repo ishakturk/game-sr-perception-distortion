@@ -84,3 +84,16 @@ def test_initialisation_follows_the_seed():
     torch.manual_seed(1)
     b = M.build_espcn("rgb").state_dict()
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_patch_discriminator():
+    from gamesr.models import PatchDiscriminator
+
+    d = PatchDiscriminator()
+    assert d.receptive_field == 38
+    out = d(torch.rand(2, 3, 192, 192))
+    assert out.shape == (2, 1, 24, 24)
+    assert 600_000 < M.count_parameters(d) < 700_000
+    assert any("parametrizations" in name for name, _ in d.named_parameters())  # spectral norm
+    plain = PatchDiscriminator(widths=(8, 16), spectral_norm=False)
+    assert plain(torch.rand(1, 3, 16, 16)).shape == (1, 1, 4, 4)

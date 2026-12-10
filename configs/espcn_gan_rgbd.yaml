@@ -1,0 +1,8 @@
+# ESPCN, L1 followed by adversarial fine-tuning on RGB + log-normalised depth (issue #9).
+# Seeds 0, 1, 2. Identical to espcn_gan_rgb except for the input; the generator starts from
+# espcn_l1_rgbd of the same seed (train.init fills in the input).
+base: espcn_gan_rgb.yaml
+method: espcn_gan_rgbd
+
+model:
+  inputs: rgbd

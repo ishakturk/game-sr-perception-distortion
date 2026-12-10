@@ -1,0 +1,8 @@
+# λ sweep for L1 + λ·VGG (issue #8): RGB input, seed 0, Town07 only.
+# Every sweep run is kept: together with espcn_l1_rgb (λ = 0) they trace the
+# perception-distortion curve of the ablation (#12).
+base: ../espcn_vgg_rgb.yaml
+method: espcn_vgg_rgb_lam1
+
+loss:
+  vgg: 1
