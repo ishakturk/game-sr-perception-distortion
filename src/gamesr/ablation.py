@@ -10,11 +10,22 @@ perception-distortion plane, PSNR-Y against LPIPS, from the committed sweep resu
 
 writes ``results/ablation/lambda_curve.png`` (English, repository) and
 ``results/ablation/lambda_curve_tr.png`` (Turkish, report and slides).
+
+``depth-table`` summarises the depth ablation scored by the evaluation (#10) with
+``--depth real zero shuffled --out results/ablation`` (``gamesr.evaluate``): for every RGB-D
+method the ``real`` scores (mean ± std over seeds) and, for ``zero`` and ``shuffled``, the
+change against ``real`` (mean ± std over seeds of the per-seed differences), plus linear
+against log depth normalisation::
+
+    python -m gamesr.ablation depth-table --split test
+
+writes ``results/ablation/depth_test.csv`` and ``depth_test.md``.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -23,9 +34,9 @@ REPO = Path(__file__).resolve().parents[2]
 SWEEP = REPO / "results" / "sweep"
 OUT = REPO / "results" / "ablation"
 
-# Categorical slots 1 and 2 of the validated default palette (light surface); L1, the shared
-# starting point of both curves, is neutral. Text stays in text inks, never in series colours.
-COLOURS = {"vgg": "#257de0", "gan": "#f47230", "l1": "#6b6b6b"}
+# The loss colours of the main figures (gamesr.figures.COLORS), so a loss has one colour in the
+# whole report. Text stays in text inks, never in series colours.
+COLOURS = {"l1": "#257de0", "vgg": "#f47230", "gan": "#00b894"}
 INK, INK_2, GRID = "#1f1f1f", "#5c5c5c", "#e6e6e6"
 
 TEXT = {
@@ -107,15 +118,113 @@ def lambda_curve(lang: str = "en", sweep_dir: Path = SWEEP, out_dir: Path = OUT)
     return path
 
 
+# --------------------------------------------------------------------------- depth ablation
+
+METRICS = ("psnr", "ssim", "lpips", "sobel", "rho")
+DIGITS = {"psnr": 3, "ssim": 4, "lpips": 4, "sobel": 5, "rho": 3}
+HEADERS = {"psnr": "PSNR (dB)", "ssim": "SSIM", "lpips": "LPIPS", "sobel": "Sobel error", "rho": "ρ"}
+DEPTH_ORDER = ("espcn_l1_rgbd", "espcn_l1_rgbd_lindepth", "espcn_vgg_rgbd", "espcn_gan_rgbd")
+MODES = ("real", "zero", "shuffled")
+
+
+def split_method(name: str) -> tuple[str, str]:
+    """``espcn_gan_rgbd+depth_zero`` -> ``("espcn_gan_rgbd", "zero")``; no suffix is ``real``."""
+    base, _, mode = name.partition("+depth_")
+    return base, mode or "real"
+
+
+def depth_table(per_image: pd.DataFrame) -> pd.DataFrame:
+    """One row per (RGB-D method, depth mode): ``<metric>_mean`` / ``_std`` over seeds of the
+    per-seed image means and, for ``zero`` / ``shuffled``, ``<metric>_delta`` / ``_delta_std``:
+    the mode minus ``real`` of the same seed, mean and std over seeds."""
+    metrics = [m for m in METRICS if m in per_image]
+    seeds = per_image.groupby(["method", "seed"])[metrics].mean().reset_index()
+    seeds["base"], seeds["mode"] = zip(*seeds["method"].map(split_method))
+    rows = []
+    for base, g in seeds.groupby("base", sort=False):
+        real = g[g["mode"] == "real"].set_index("seed")[metrics]
+        for mode in MODES:
+            m = g[g["mode"] == mode].set_index("seed")[metrics]
+            if m.empty:
+                continue
+            row = {"method": base, "mode": mode, "n_seeds": len(m)}
+            for k in metrics:
+                row[f"{k}_mean"] = float(m[k].mean())
+                row[f"{k}_std"] = float(m[k].std(ddof=1)) if len(m) > 1 else math.nan
+                if mode != "real":
+                    d = (m[k] - real[k]).dropna() if not real.empty else pd.Series(dtype=float)
+                    row[f"{k}_delta"] = float(d.mean()) if len(d) else math.nan
+                    row[f"{k}_delta_std"] = float(d.std(ddof=1)) if len(d) > 1 else math.nan
+            rows.append(row)
+    out = pd.DataFrame(rows)
+    key = {m: i for i, m in enumerate(DEPTH_ORDER)}
+    out["_m"] = out["method"].map(lambda m: key.get(m, len(key)))
+    out["_d"] = out["mode"].map(MODES.index)
+    return out.sort_values(["_m", "method", "_d"]).drop(columns=["_m", "_d"]).reset_index(drop=True)
+
+
+def _pm(mean, std, digits, signed=False):
+    if mean is None or math.isnan(mean):
+        return "–"
+    s = f"{mean:+.{digits}f}" if signed else f"{mean:.{digits}f}"
+    return s if std is None or math.isnan(std) else f"{s} ± {std:.{digits}f}"
+
+
+def depth_markdown(table: pd.DataFrame, split: str) -> str:
+    metrics = [m for m in METRICS if f"{m}_mean" in table]
+    town = {"val": "Town07 (validation)", "test": "Town05 (test)"}.get(split, split)
+    head = ["Method", "Depth", *(HEADERS[m] for m in metrics)]
+    lines = [f"### Does the network use depth? {town}", "",
+             "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for r in table.to_dict("records"):
+        if r["mode"] == "real":
+            cells = [_pm(r[f"{m}_mean"], r[f"{m}_std"], DIGITS[m]) for m in metrics]
+        else:
+            cells = ["Δ " + _pm(r[f"{m}_delta"], r[f"{m}_delta_std"], DIGITS[m], signed=True) for m in metrics]
+        lines.append("| " + " | ".join([r["method"], f"`{r['mode']}`", *cells]) + " |")
+    lines += ["", "`real`: mean ± std over seeds. `zero` (depth channel 0) and `shuffled` (the depth of "
+              "a frame from another sequence): Δ = mode − `real` of the same seed, mean ± std over seeds."]
+
+    real = table[table["mode"] == "real"].set_index("method")
+    if {"espcn_l1_rgbd", "espcn_l1_rgbd_lindepth"} <= set(real.index):
+        log, lin = real.loc["espcn_l1_rgbd"], real.loc["espcn_l1_rgbd_lindepth"]
+        lines += ["", f"### Depth normalisation (L1, RGB-D), {town}", "",
+                  "| Depth input | " + " | ".join(HEADERS[m] for m in metrics) + " |",
+                  "|" + "---|" * (len(metrics) + 1)]
+        for name, r in (("log(1 + d) / log(1001)", log), ("d / 1000", lin)):
+            lines.append(f"| {name} | " + " | ".join(_pm(r[f"{m}_mean"], r[f"{m}_std"], DIGITS[m])
+                                                   for m in metrics) + " |")
+        lines.append("| Δ linear − log | " + " | ".join(
+            _pm(lin[f"{m}_mean"] - log[f"{m}_mean"], math.nan, DIGITS[m], signed=True) for m in metrics) + " |")
+        lines += ["", "Mean ± std over seeds; the seeds of the two runs are separate trainings, so Δ is the "
+                  "difference of the means."]
+    return "\n".join(lines) + "\n"
+
+
+def write_depth_table(split: str = "test", root: Path = OUT) -> Path:
+    """``<root>/<split>/per_image.csv`` -> ``<root>/depth_<split>.csv`` and ``.md``."""
+    table = depth_table(pd.read_csv(Path(root) / split / "per_image.csv"))
+    table.to_csv(Path(root) / f"depth_{split}.csv", index=False)
+    md = Path(root) / f"depth_{split}.md"
+    md.write_text(depth_markdown(table, split), encoding="utf-8")
+    print(md.read_text(encoding="utf-8"), flush=True)
+    return md
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ablation figures and tables (#12).")
     sub = parser.add_subparsers(dest="command", required=True)
     curve = sub.add_parser("lambda-curve", help="λ sweeps in the perception-distortion plane")
     curve.add_argument("--lang", nargs="+", default=["en"], choices=sorted(TEXT))
+    depth = sub.add_parser("depth-table", help="depth ablation: real scores and zero / shuffled deltas")
+    depth.add_argument("--split", default="test", choices=["val", "test"])
+    depth.add_argument("--root", default=str(OUT), help="results folder of the ablation run")
     args = parser.parse_args()
     if args.command == "lambda-curve":
         for lang in args.lang:
             print(lambda_curve(lang))
+    else:
+        write_depth_table(args.split, Path(args.root))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,10 @@ channel or with the depth of a frame from another sequence (``gamesr.data.FrameD
 writes them as methods of their own, ``outputs/<method>+depth_<mode>/<seed>/``, so the
 evaluation (#10) scores them like any other method::
 
-    python -m gamesr.predict --checkpoint "checkpoints/espcn_*_rgbd/seed*.pt" --split test         --depth real zero shuffled
+    python -m gamesr.predict --checkpoint "checkpoints/espcn_*rgbd*/seed*.pt" --split test \\
+        --depth real zero shuffled
+
+The evaluation scores the same modes without writing PNGs (``gamesr.evaluate run --depth``).
 For an in-memory prediction (no files) use :func:`upscale_frame`.
 """
 

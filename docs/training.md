@@ -309,12 +309,22 @@ camera and scene are nearly the same, and every depth map is used once. If depth
 
 - On Town07, the notebook's depth-usage cell scores every RGB-D checkpoint in the three modes
   and writes `results/ablation/depth_usage_town07.csv`.
-- For the evaluation, `gamesr.predict --depth zero shuffled` writes each mode as a method of
-  its own, `outputs/<method>+depth_<mode>/<seed>/`:
+- On Town05, the evaluation (#10) scores the three modes with all metrics, each mode as a
+  method of its own (`<method>+depth_<mode>`), in a results folder of its own so the main table
+  keeps the six methods. It runs in the same session as the main Town05 evaluation, once, after
+  the experiment freeze:
 
   ```bash
-  python -m gamesr.predict --checkpoint "checkpoints/espcn_*rgbd*/seed*.pt" --split test       --depth real zero shuffled
+  python -m gamesr.evaluate run --split test --freeze                    # main table, results/test/
+  python -m gamesr.evaluate run --split test --freeze --out results/ablation \
+      --checkpoints "checkpoints/espcn_*rgbd*/seed*.pt" --depth real zero shuffled
+  python -m gamesr.ablation depth-table --split test   # results/ablation/depth_test.{csv,md}
   ```
+
+  `depth-table` gives the `real` scores (mean ± std over seeds), the change of `zero` and
+  `shuffled` against `real` (mean ± std over seeds of the per-seed differences) and linear
+  against log normalisation. `gamesr.predict --depth zero shuffled` writes the same modes as
+  PNGs (`outputs/<method>+depth_<mode>/<seed>/`) for visual comparisons.
 
 **Town07 results** (`results/ablation/depth_usage_town07.csv`, the selected checkpoints, seeds
 0-2, mean ± std; Δ is the mode minus `real`):
@@ -350,7 +360,8 @@ checkpoints the same way.
 **λ curve.** `python -m gamesr.ablation lambda-curve --lang en tr` draws both λ sweeps (Town07,
 RGB, seed 0) in the perception-distortion plane from the committed sweep CSVs:
 `results/ablation/lambda_curve.png` (English) and `lambda_curve_tr.png` (Turkish, decimal
-comma).
+comma), in the loss colours of the main figures (`gamesr.figures`: L1 blue, VGG orange, GAN
+green).
 
 ## Committed artefacts
 
