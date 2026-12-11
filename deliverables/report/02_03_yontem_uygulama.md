@@ -167,8 +167,8 @@ seçimde kullanılmadı.
 
 Bütün metrikler HR çözünürlükte, tek kare üzerinde hesaplanır; tahmin, PNG olarak kaydedilecekmiş
 gibi 8 bite nicemlenir. Standart süper çözünürlük protokolüne uygun olarak her kenardan $r = 2$
-piksel atılır; filtreler (SSIM penceresi, Sobel, yüksek geçiren) önce bütün kareye uygulanır,
-kırpma sonra yapılır. $M$, kırpmadan sonra kalan piksel kümesidir (hata analizinde bir bölge maskesi).
+piksel atılır. Sobel ve yüksek geçiren filtre önce bütün kareye uygulanır, kırpma sonra yapılır;
+SSIM ise kırpılmış kare üzerinde hesaplanır (aşağıda). $M$, kırpmadan sonra kalan piksel kümesidir (hata analizinde bir bölge maskesi).
 PSNR ve SSIM, protokolün BT.601 parlaklık kanalı
 
 $$
@@ -190,7 +190,9 @@ $$
 
 Burada $\mu$, $\sigma^2$ ve $\sigma_{\hat y y}$, $p$ çevresindeki 11×11 Gauss penceresi
 ($\sigma = 1{,}5$) üzerindeki yerel ortalama, varyans ve kovaryans; $C_1 = (0{,}01)^2$,
-$C_2 = (0{,}03)^2$'dir [Wang 2004].
+$C_2 = (0{,}03)^2$'dir [Wang 2004]. SSIM kırpılmış kare üzerinde hesaplanır ve yalnızca tamamen
+karenin içine sığan pencereler kullanılır; bu nedenle (15)'teki toplam, her kenardan 5 piksel daha
+içeride kalan pencere merkezleri üzerindendir [Wang 2004].
 
 $$
 \mathrm{LPIPS}(\hat y, y) = \sum_{l} \frac{1}{H_l W_l} \sum_{h,w}
@@ -371,7 +373,7 @@ devam ettirilen bir koşu, kesintisiz bir koşuyla aynı yığınları görür.
 
 ## 3.4 Hiperparametreler
 
-**Tablo 1. Hiperparametreler.**
+**Tablo 3.3. Hiperparametreler.**
 
 | | L1 | L1 + λ·VGG | L1 → GAN |
 |---|---|---|---|
@@ -398,7 +400,7 @@ arasında 0,026 dB'den az değiştiği için 30.000 iterasyon korundu.
 | | |
 |---|---|
 | Eğitim ve süre ölçümü | Google Colab, NVIDIA L4 (24 GB), sürücü 580.82.07 |
-| Değerlendirme | Google Colab GPU'su; metrikler donanımdan bağımsızdır, süreler yalnızca L4'te ölçüldü |
+| Değerlendirme (Town07, Town05) | Google Colab, NVIDIA T4; metrikler donanımdan bağımsızdır, süreler yalnızca L4'te ölçüldü |
 | Yazılım | Python 3.13, PyTorch 2.14.1, CUDA 13.0, cuDNN 9.29, torchvision (VGG19 ImageNet ağırlıkları), `lpips` 0.1 (AlexNet) |
 | Kod | `github.com/ishakturk/game-sr-perception-distortion`, `gamesr` paketi, pytest birim testleri |
 | Tekrarlanabilirlik | 3 tohum (0, 1, 2); deterministik çekirdekler; veri sırası yalnızca (tohum, epok)'a bağlı; yapılandırması değişmiş bir koşunun devam ettirilmesi reddedilir |
