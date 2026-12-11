@@ -3,8 +3,10 @@
 // PPTX_APPLY_THEME to the pptx skill's scripts/apply_theme.js to write the theme colours):
 //   node deliverables/slides/build_deck.js
 // Numbers come from results/test/main.md, results/ablation/depth_test.md,
-// results/failure/test/regions.md and results/timing.csv (Town05, after the freeze).
+// results/failure/test/regions.md, results/test/per_image.csv and results/timing.csv (Town05,
+// after the freeze). Slide 8 uses the strips of examples.py (img/iyi_ornek.png, img/kotu_ornek.png).
 
+const fs = require("fs");
 const path = require("path");
 const pptxgen = require("pptxgenjs");
 
@@ -252,19 +254,45 @@ text(s, "abl-pts", [
 ], { x: 8.4, y: 4.4, w: 4.3, h: 2.2, fontSize: 14 });
 s.addNotes("Konuşmacı: İshak (yaklaşık 1,5 dk). Derinlik kanalı fayda sağlamadığı için ağın onu gerçekten kullanıp kullanmadığını test ettik: test anında derinliği sıfırladık ya da başka bir diziden derinlik verdik. Yanlış derinlik PSNR'ı neredeyse hiç değiştirmiyor ama LPIPS'i bozuyor, ve bu etki L1'den VGG'ye, VGG'den GAN'a büyüyor: ağ derinliği dokuyu nereye koyacağına karar vermek için kullanıyor. En ilginç sonuç: GAN RGB-D modeli derinlik sıfırlanınca her iki metrikte de daha iyi oluyor, ρ yarıya iniyor. Hata analizi bunun gökyüzüne uydurulan dokudan geldiğini gösteriyor. Bunu bulgu olarak raporluyoruz, yöntem olarak seçmiyoruz.");
 
-// --- 8. Failure analysis -----------------------------------------------------------------------
+// --- 8. Good and bad example, failure analysis -------------------------------------------------
 s = pres.addSlide({ masterName: "ICERIK", sectionTitle: "Sonuçlar" });
-s.addText("Hata analizi: bilgi LR karede yoksa geri gelmiyor", { placeholder: "title" });
-s.addImage({ objectName: "worst-frame", path: img("deliverables/slides/img/en_kotu_kare.png"), x: 0.6, y: 1.35, w: 12.1, h: 1.77,
-  altText: "Town05'te L1 → GAN için en yüksek LPIPS'li kare: kırpma, LR girdi, gerçek görüntü ve yöntemlerin çıktıları" });
-text(s, "worst-cap", "En kötü kare (L1 → GAN, en yüksek LPIPS): gerçek görüntüdeki beton ayak LR girdide yok; hiçbir yöntem onu üretemiyor.",
-  { x: 0.6, y: 3.2, w: 12.1, h: 0.4, fontSize: 13, color: C.text2 });
-stat(s, "fail-1", 0.6, 3.9, 3.8, "−8,5 dB", "ince yapılarda PSNR-Y (direk, levha, ışık; L1: 31,33 → 22,86 dB)", C.text1);
-stat(s, "fail-2", 4.75, 3.9, 3.8, "+0,06 dB", "L1'in ince yapılarda bikübiğe kazancı: eksik geometri öğrenilemiyor", C.accent1);
-stat(s, "fail-3", 8.9, 3.9, 3.8, "ρ 2,83", "GAN RGB-D'nin gökyüzündeki ρ'su: gerçekte olmayan doku (RGB GAN: 0,53)", C.accent3);
-text(s, "fail-note", "Bölgeler bölütleme ve derinlik maskelerinden otomatik çıkarıldı (ince yapı, uzak bölge, gökyüzü, derinlik aralıkları).",
-  { x: 0.6, y: 6.0, w: 12.1, h: 0.6, fontSize: 14 });
-s.addNotes("Konuşmacı: Burak (yaklaşık 1,5 dk). Hata analizini bölütleme ve derinlik maskeleriyle otomatik yaptık. En kötü kareler, LR karede hiç bulunmayan ayrıntıların olduğu yerler: bu örnekte gerçek görüntüdeki beton ayak LR girdide yok. İnce yapılarda bütün yöntemler yaklaşık 8,5 dB kaybediyor ve L1 bikübiğe göre yalnızca 0,06 dB kazanıyor. GAN RGB-D ise gökyüzüne gerçekte olmayan doku ekliyor, ρ 2,83; derinlik ablasyonundaki bulgunun kaynağı bu.");
+s.addText("Nerede işe yarıyor, nerede yaramıyor?", { placeholder: "title" });
+// Slide 8's good example is chosen on Colab by examples.py, which writes img/iyi_ornek.json.
+const GOOD_META = path.join(__dirname, "img", "iyi_ornek.json");
+const good = fs.existsSync(GOOD_META) ? JSON.parse(fs.readFileSync(GOOD_META, "utf8")) : null;
+const BAD_VGG = 0.2068; // frame LPIPS of L1 + VGG (seed 0) on the bad frame, results/test/per_image.csv
+const dec = (v, n = 3) => v.toFixed(n).replace(".", ",");
+let goodBody = "L1 + VGG ayrıntıyı keskinleştiriyor ve gerçek görüntüye yaklaşıyor.";
+let badBody = "Beton ayak girdide hiç görünmüyor; hiçbir yöntem onu üretemiyor.";
+if (good) {
+  const b = good.frame_lpips.bicubic, v = good.frame_lpips.espcn_vgg_rgb;
+  goodBody = `L1 + VGG gerçeğe en çok yaklaşıyor: bu karede LPIPS bikübiğe göre %${Math.round(100 * (b - v) / b)} düşük (${dec(b)} → ${dec(v)}).`;
+  badBody += ` En iyi LPIPS bile ${dec(BAD_VGG)}, iyi örneğin ${dec(BAD_VGG / v, 1)} katı.`;
+}
+const goodHead = good && good.label ? `İyi örnek (${good.label}): ayrıntı LR girdide var` : "İyi örnek: ayrıntı LR girdide var";
+const examples = [
+  ["good", 1.3, C.accent3, goodHead, goodBody,
+   "deliverables/slides/img/iyi_ornek.png",
+   "Town05'te L1 + VGG'nin bikübiğe göre en çok iyileştiği karelerden bir nesne: kırpma, LR girdi, yöntemlerin çıktıları ve gerçek görüntü"],
+  ["bad", 4.05, C.accent2, "Kötü örnek: ayrıntı LR girdide yok", badBody,
+   "deliverables/slides/img/kotu_ornek.png",
+   "Town05'te L1 → GAN için en yüksek LPIPS'li kare: kırpma, LR girdi, yöntemlerin çıktıları ve gerçek görüntü"],
+];
+examples.forEach(([key, y, col, head, body, file, alt]) => {
+  dot(s, `${key}-dot`, 0.6, y + 0.07, col, 0.22);
+  text(s, `${key}-label`, [
+    { text: head + "  ", options: { bold: true, color: C.text1 } },
+    { text: body, options: { color: C.text2 } },
+  ], { x: 0.95, y, w: 11.75, h: 0.36, fontSize: 14, valign: "middle" });
+  if (fs.existsSync(img(file))) {
+    s.addImage({ objectName: `${key}-strip`, path: img(file), x: 0.6, y: y + 0.42, w: 12.1, h: 2.2, altText: alt });
+  } else {
+    card(s, `${key}-strip`, 0.6, y + 0.42, 12.1, 2.2);
+    text(s, `${key}-missing`, `${path.basename(file)} henüz üretilmedi: python deliverables/slides/examples.py ${key}`,
+      { x: 0.9, y: y + 1.3, w: 11.5, h: 0.4, fontSize: 14, color: C.text2, align: "center" });
+  }
+});
+s.addNotes("Konuşmacı: Burak (yaklaşık 1,5 dk). Önce yöntemin çalıştığı bir örnek: L1 + VGG'nin bikübiğe göre en çok iyileştiği karelerden, tanınabilir bir nesnenin üzerinde. Burada ayrıntı LR girdide zaten var, yalnızca bulanık; ağ onu keskinleştiriyor ve sonuç gerçek görüntüye gözle görülür biçimde yaklaşıyor. Alttaki kare ise test setinin en kötü karesi: gerçek görüntüdeki beton ayak LR girdide hiç yok, çünkü LR kare ayrı çizilmiş bir kare. Tek kareden büyütme, girdide olmayan bilgiyi geri getiremez; bütün yöntemler aynı hatayı yapıyor. Hata analizini bölütleme ve derinlik maskeleriyle otomatik yaptık: ince yapılarda (direk, levha, ışık) bütün yöntemler yaklaşık 8,5 dB kaybediyor ve L1 bikübiğe göre yalnızca 0,06 dB kazanıyor. GAN RGB-D gökyüzüne gerçekte olmayan doku ekliyor, ρ 2,83; derinlik ablasyonundaki bulgunun kaynağı bu.");
 
 // --- 9. Conclusion -----------------------------------------------------------------------------
 pres.addSection({ title: "Kapanış" });

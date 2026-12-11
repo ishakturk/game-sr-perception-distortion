@@ -61,11 +61,9 @@ def time_espcn(model, x: torch.Tensor, runs: int = 50) -> float:
     return float(np.median(ms))
 
 
-def main(frame: str, cache: str | None, size: int, out: str | None) -> None:
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    pair = load_pair(frame, cache)
-    lr, hr = np.array(pair["lr"]), np.array(pair["hr"])  # writable copies of the memory-mapped cache
-    outputs = {}
+def upscale_all(lr: np.ndarray, device: str) -> tuple[dict[str, np.ndarray], torch.nn.Module]:
+    """Output of every method in ``METHODS`` (seed 0) as uint8 HR images, and the L1 model."""
+    outputs, l1 = {}, None
     for label, name in METHODS:
         if name == "bicubic":
             x = torch.from_numpy(lr).permute(2, 0, 1)[None].float().div(255).to(device)
@@ -73,10 +71,18 @@ def main(frame: str, cache: str | None, size: int, out: str | None) -> None:
         else:
             model, _ = load_model(f"checkpoints/{name}/seed0.pt", device)
             sr = upscale_frame(model, lr, device=device)
+            if name == "espcn_l1_rgb":
+                l1 = model
         outputs[label] = sr
-        if name == "espcn_l1_rgb":
-            x = torch.from_numpy(lr).permute(2, 0, 1)[None].float().div(255).to(device)
-            ms = time_espcn(model, x)
+    return outputs, l1
+
+
+def main(frame: str, cache: str | None, size: int, out: str | None) -> None:
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    pair = load_pair(frame, cache)
+    lr, hr = np.array(pair["lr"]), np.array(pair["hr"])  # writable copies of the memory-mapped cache
+    outputs, l1 = upscale_all(lr, device)
+    ms = time_espcn(l1, torch.from_numpy(lr).permute(2, 0, 1)[None].float().div(255).to(device))
 
     y, x = textured_crop(hr, pair["hr_depth"], size)
     panels = [("LR girdi", lr[y // 2:(y + size) // 2, x // 2:(x + size) // 2]), ("Gerçek görüntü", hr[y:y + size, x:x + size])]

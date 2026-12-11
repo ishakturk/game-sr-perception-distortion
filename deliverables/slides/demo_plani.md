@@ -19,7 +19,7 @@ node deliverables/slides/build_deck.js
 | 5 | Ana sonuçlar (Town05 tablosu) | Burak | 1,5 dk |
 | 6 | Algı–bozulma düzlemi ve hız | Burak | 1,5 dk |
 | 7 | Derinlik ablasyonu | İshak | 1,5 dk |
-| 8 | Hata analizi | Burak | 1,5 dk |
+| 8 | İyi ve kötü örnek, hata analizi | Burak | 1,5 dk |
 | 9 | Sonuç ve sınırlar | Burak, İshak | 1,5 dk |
 | 10 | Görev dağılımı ve canlı demo | İshak | 0,5 + 1,5 dk |
 | | **Toplam** | | **14,5 dk** (0,5 dk pay) |
