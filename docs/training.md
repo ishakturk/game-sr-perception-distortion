@@ -312,13 +312,22 @@ camera and scene are nearly the same, and every depth map is used once. If depth
 - On Town05, the evaluation (#10) scores the three modes with all metrics, each mode as a
   method of its own (`<method>+depth_<mode>`), in a results folder of its own so the main table
   keeps the six methods. It runs in the same session as the main Town05 evaluation, once, after
-  the experiment freeze:
+  the experiment freeze. The whole Town05 session, in this order (`worst` reads the main
+  table's `results/test/per_image.csv`):
 
   ```bash
-  python -m gamesr.evaluate run --split test --freeze                    # main table, results/test/
+  # main table (#10)
+  python -m gamesr.evaluate run --split test --freeze                    # results/test/
+  python -m gamesr.evaluate summarize --split test
+  python -m gamesr.figures --split test --lang en tr
+  # depth ablation (#12)
   python -m gamesr.evaluate run --split test --freeze --out results/ablation \
       --checkpoints "checkpoints/espcn_*rgbd*/seed*.pt" --depth real zero shuffled
   python -m gamesr.ablation depth-table --split test   # results/ablation/depth_test.{csv,md}
+  # failure analysis (#11)
+  python -m gamesr.analysis regions --split test --freeze                # results/failure/test/
+  python -m gamesr.analysis summarize --split test
+  python -m gamesr.analysis worst --split test
   ```
 
   `depth-table` gives the `real` scores (mean ± std over seeds), the change of `zero` and
