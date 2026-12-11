@@ -5,6 +5,7 @@ outputs/
 *.tar
 *.npy
 *.npz
+deliverables/slides/*.mp4
 
 # Large weights (small checkpoints under checkpoints/ are allowed)
 *.pth.tar
