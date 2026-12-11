@@ -350,7 +350,9 @@ def shuffled_depth_index(frame_ids: list[str], seed: int = 0) -> np.ndarray:
 
     The sequences are put in a random order (``seed``) and each takes its depth from the next
     one, frame k from frame k (modulo the other sequence's length): no frame keeps the depth of
-    its own sequence, whose camera position and scene are nearly the same."""
+    its own sequence, whose camera position and scene are nearly the same. Every depth map is
+    used exactly once only when all sequences have the same length (as in Town07 and Town05,
+    6 frames each); otherwise the modulo reuses some maps and skips others."""
     groups: dict[str, list[int]] = {}
     for i, f in enumerate(frame_ids):
         groups.setdefault(sequence_of(f), []).append(i)

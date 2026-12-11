@@ -304,7 +304,9 @@ per run). Linear depth squeezes the nearby scene, where the texture is, into the
 
 In `shuffled`, the sequences are put in a random order (seed 0) and each takes its depth from
 the next one, frame k from frame k. No frame keeps a depth map from its own sequence, whose
-camera and scene are nearly the same, and every depth map is used once. If depth matters,
+camera and scene are nearly the same. Every depth map is used once because all sequences of
+Town07 and Town05 have 6 frames (with unequal lengths, frame k takes frame k modulo the other
+sequence's length, so some maps would repeat). If depth matters,
 `zero` and `shuffled` lose quality; if they do not, the RGB-D models ignore the fourth channel.
 
 - On Town07, the notebook's depth-usage cell scores every RGB-D checkpoint in the three modes
@@ -365,6 +367,31 @@ checkpoints the same way.
 - `espcn_vgg_rgbd` in `zero` changes PSNR-Y by −0.09, +0.18 and −0.39 dB in seeds 0-2: the
   sign depends on the seed, while its LPIPS is slightly lower in every seed (−0.0005 to
   −0.0012).
+
+**Town05 results** (after the experiment freeze of 11 Dec, commit `91ea0f1`;
+`results/ablation/depth_test.md`, all five metrics; evaluated once, nothing selected on them):
+
+| Method | `real` PSNR-Y / LPIPS / ρ | `zero` Δ PSNR-Y / Δ LPIPS | `shuffled` Δ PSNR-Y / Δ LPIPS |
+|---|---|---|---|
+| `espcn_l1_rgbd` (log depth) | 32.583 ± 0.005 / 0.1199 ± 0.0007 / 0.142 | −0.045 / +0.0018 | −0.006 / +0.0031 |
+| `espcn_l1_rgbd_lindepth` | 32.579 ± 0.002 / 0.1202 ± 0.0010 / 0.143 | −0.000 / +0.0020 | −0.015 / +0.0046 |
+| `espcn_vgg_rgbd` | 31.807 ± 0.234 / 0.0981 ± 0.0007 / 0.592 | −0.208 / −0.0004 | +0.003 / +0.0064 |
+| `espcn_gan_rgbd` | 31.892 ± 0.041 / 0.1096 ± 0.0012 / 0.519 | +0.281 / −0.0052 | −0.053 / +0.0314 |
+
+Every Town07 finding holds on Town05:
+
+- Linear and log depth are the same (−0.003 dB, +0.0003 LPIPS).
+- `shuffled` moves PSNR-Y by at most 0.08 dB in any seed and raises LPIPS by 0.003 (L1),
+  0.006 (VGG) and 0.031 (GAN), in every seed.
+- `espcn_gan_rgbd` with `zero` is better on both axes in all three seeds (+0.21 to +0.38 dB,
+  −0.0045 to −0.0058 LPIPS) and its ρ halves (0.519 → 0.261). It then also edges out the
+  RGB GAN (32.17 dB / 0.1045 LPIPS against 32.11 / 0.1059). This is a test-time ablation,
+  reported as a finding, not a method of the study. The failure analysis (#11,
+  `results/failure/test/regions.md`) locates the excess texture: ρ in the sky is 2.83 for the
+  RGB-D GAN against 0.53 for the RGB GAN. The discriminator sees only RGB, so it is the
+  generator that uses the constant sky depth as a cue to add texture.
+- `espcn_vgg_rgbd` with `zero` again changes PSNR-Y with a seed-dependent sign (−0.17, +0.30,
+  −0.76 dB) at nearly unchanged LPIPS.
 
 **λ curve.** `python -m gamesr.ablation lambda-curve --lang en tr` draws both λ sweeps (Town07,
 RGB, seed 0) in the perception-distortion plane from the committed sweep CSVs:
