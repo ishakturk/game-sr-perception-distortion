@@ -61,6 +61,27 @@ arasında. Ekrandaki süre Colab'ın verdiği GPU'ya göre değişir. Tablodaki 
 
 Yedek karar: Colab bağlanmazsa ya da hücre 30 saniyede bitmezse videoya geç.
 
+## Yerel demo (PNG kareler, internet gerekmez)
+
+Demo kareleri slaytlardakinden farklıdır: biri yöntemin işe yaradığı, biri yaramadığı kare.
+
+| Örnek | Kare | Kare LPIPS, bikübik → L1 + VGG | Kırpma |
+|---|---|---|---|
+| İyi | `dynamic_town05_04_00000000` | 0,104 → 0,063 (−%39) | `--at 576 640`: üst geçit ve korkuluk |
+| Kötü | `dynamic_town05_15_00000050` | 0,188 → 0,133 | `--at 576 768`: uzaktaki motosiklet, arabalar, trafik ışığı |
+
+Kareler veri olduğu için depoya girmez; `data/demo/` klasörüne konur (`.gitignore`).
+Kırpmalar elle seçildi. `--at` verilmezse `--crop gain` (L1 + VGG'nin bikübiğe göre gerçeğe en
+çok yaklaştığı bölge) ya da `--crop error` (L1 + VGG'nin gerçekten en uzak kaldığı bölge) bölgeyi
+LPIPS haritasından, kenar gücüyle ağırlıklandırarak kendisi seçer.
+
+```
+python deliverables/slides/demo.py --lr data/demo/dynamic_town05_04_00000000_lr.png --hr data/demo/dynamic_town05_04_00000000_hr.png --at 576 640 --size 256
+python deliverables/slides/demo.py --lr data/demo/dynamic_town05_15_00000050_lr.png --hr data/demo/dynamic_town05_15_00000050_hr.png --at 576 768 --size 256
+```
+
+Süre GPU'da ölçülür; PyTorch'un CUDA'sız sürümü kuruluysa ekranda "CPU" yazar.
+
 ## Yedek video (~1 dakika)
 
 `demo_yedek.mp4`: 63 saniye, 1920×1080, sessiz; anlatım ekranda altyazı olarak. Video

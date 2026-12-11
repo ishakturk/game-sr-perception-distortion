@@ -34,7 +34,7 @@ pres.subject = "BİL458 dönem projesi";
 pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
 const C = pres.SchemeColor;
 
-const FOOTER = "BİL458 Bilgisayarla Görme · Algı–bozulma dengesi, oyun karelerinde ×2 süper çözünürlük";
+const FOOTER = "BİL458 Bilgisayarlı Görme · Algı–bozulma dengesi, oyun karelerinde ×2 süper çözünürlük";
 
 pres.defineSlideMaster({
   title: "BASLIK",
@@ -91,7 +91,7 @@ s.addText([
   { text: "Kayıp fonksiyonu ve G-buffer derinliği bulanıklığı mı, uydurulmuş dokuyu mu artırıyor?", options: { breakLine: true } },
   { text: " ", options: { breakLine: true, fontSize: 10 } },
   { text: "İshak Türk · Burak Can Öztolan", options: { bold: true, breakLine: true } },
-  { text: "BİL458 Bilgisayarla Görme · Güz 2026", options: { fontSize: 14 } },
+  { text: "BİL458 Bilgisayarlı Görme · Doç. Dr. Murat GEZER · 2026–2027 Güz", options: { fontSize: 14 } },
 ], { placeholder: "body" });
 s.addNotes("Konuşmacı: İshak (yaklaşık 0,5 dk). Kendimizi ve konuyu tanıtıyoruz: oyun motorunun düşük çözünürlükte ürettiği kareyi tek kare üzerinden 2 kat büyütüyoruz ve farklı kayıp fonksiyonlarının bulanıklık ile uydurulmuş doku arasındaki dengeyi nasıl değiştirdiğini ölçüyoruz.");
 
