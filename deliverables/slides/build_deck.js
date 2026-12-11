@@ -292,7 +292,7 @@ examples.forEach(([key, y, col, head, body, file, alt]) => {
       { x: 0.9, y: y + 1.3, w: 11.5, h: 0.4, fontSize: 14, color: C.text2, align: "center" });
   }
 });
-s.addNotes("Konuşmacı: Burak (yaklaşık 1,5 dk). Önce yöntemin çalıştığı bir örnek: L1 + VGG'nin bikübiğe göre en çok iyileştiği karelerden, tanınabilir bir nesnenin üzerinde. Burada ayrıntı LR girdide zaten var, yalnızca bulanık; ağ onu keskinleştiriyor ve sonuç gerçek görüntüye gözle görülür biçimde yaklaşıyor. Alttaki kare ise test setinin en kötü karesi: gerçek görüntüdeki beton ayak LR girdide hiç yok, çünkü LR kare ayrı çizilmiş bir kare. Tek kareden büyütme, girdide olmayan bilgiyi geri getiremez; bütün yöntemler aynı hatayı yapıyor. Hata analizini bölütleme ve derinlik maskeleriyle otomatik yaptık: ince yapılarda (direk, levha, ışık) bütün yöntemler yaklaşık 8,5 dB kaybediyor ve L1 bikübiğe göre yalnızca 0,06 dB kazanıyor. GAN RGB-D gökyüzüne gerçekte olmayan doku ekliyor, ρ 2,83; derinlik ablasyonundaki bulgunun kaynağı bu.");
+s.addNotes("Konuşmacı: Burak (yaklaşık 2 dk). Önce yöntemin çalıştığı bir örnek: L1 + VGG'nin bikübiğe göre en çok iyileştiği karelerden, tanınabilir bir nesnenin üzerinde. Burada ayrıntı LR girdide zaten var, yalnızca bulanık; ağ onu keskinleştiriyor ve sonuç gerçek görüntüye gözle görülür biçimde yaklaşıyor. Alttaki kare ise test setinin en kötü karesi: gerçek görüntüdeki beton ayak LR girdide hiç yok, çünkü LR kare ayrı çizilmiş bir kare. Tek kareden büyütme, girdide olmayan bilgiyi geri getiremez; bütün yöntemler aynı hatayı yapıyor. Hata analizini bölütleme ve derinlik maskeleriyle otomatik yaptık: ince yapılarda (direk, levha, ışık) bütün yöntemler yaklaşık 8,5 dB kaybediyor ve L1 bikübiğe göre yalnızca 0,06 dB kazanıyor. GAN RGB-D gökyüzüne gerçekte olmayan doku ekliyor, ρ 2,83; derinlik ablasyonundaki bulgunun kaynağı bu.");
 
 // --- 9. Conclusion -----------------------------------------------------------------------------
 pres.addSection({ title: "Kapanış" });
@@ -316,30 +316,24 @@ text(s, "concl-limit", "Sınırlar: tek motor ve sentetik sürüş sahneleri, ya
   { x: 0.6, y: 5.75, w: 12.1, h: 0.9, fontSize: 14, color: C.background2 });
 s.addNotes("Konuşmacı: Burak ve İshak (yaklaşık 1,5 dk). Araştırma sorusuna cevap: L1 bulanık kalıyor, L1 + VGG en iyi algısal dengeyi veriyor ama ρ hâlâ 1'in altında, yani halüsinasyondan çok eksik ayrıntı var. GAN ikisinin arasında ve kararsız. Derinlik kanalı yardım etmiyor, GAN ile birlikte zarar veriyor. Sınırlar: tek oyun motoru, yalnızca 2 kat ölçek, tek kare. DLSS gibi yöntemler önceki karelerden hareket vektörleriyle bilgi topluyor; bizim yöntemimizde bu yok.");
 
-// --- 10. Task division and demo ---------------------------------------------------------------
+// --- 10. Task division -----------------------------------------------------------------------
 s = pres.addSlide({ masterName: "ICERIK", sectionTitle: "Kapanış" });
-s.addText("Görev dağılımı ve demo", { placeholder: "title" });
+s.addText("Görev dağılımı", { placeholder: "title" });
 const team = [
   ["İshak Türk", C.accent1, ["Veri indirme, önbellek, şehir bazlı bölme", "ESPCN; L1, VGG ve GAN eğitimleri (3 tohum)", "λ taramaları, derinlik ablasyonu, Town05 değerlendirmesi", "Rapor: Yöntem ve Uygulama; sunum"]],
   ["Burak Can Öztolan", C.accent3, ["Metrik kütüphanesi (PSNR, SSIM, LPIPS, Sobel, ρ)", "Klasik yöntemler ve L4 süre ölçümü", "Değerlendirme, tablolar ve figürler; hata analizi", "Rapor: Giriş, Sonuçlar, Tartışma; teslim not defteri"]],
 ];
 team.forEach(([n, col, items], i) => {
-  const x = 0.6 + i * 4.15;
-  card(s, `team-${i}`, x, 1.4, 3.95, 3.6);
-  dot(s, `team-${i}-dot`, x + 0.25, 1.62, col, 0.28);
-  text(s, `team-${i}-n`, n, { x: x + 0.65, y: 1.55, w: 3.15, h: 0.45, fontSize: 18, bold: true });
-  text(s, `team-${i}-l`, items.map((t, j) => ({ text: t, options: { bullet: true, breakLine: j < items.length - 1, paraSpaceAfter: 6 } })),
-    { x: x + 0.25, y: 2.2, w: 3.5, h: 3.2, fontSize: 14 });
+  const x = 0.6 + i * 6.15;
+  card(s, `team-${i}`, x, 1.4, 5.95, 3.3);
+  dot(s, `team-${i}-dot`, x + 0.3, 1.65, col, 0.28);
+  text(s, `team-${i}-n`, n, { x: x + 0.75, y: 1.58, w: 5.0, h: 0.45, fontSize: 20, bold: true });
+  text(s, `team-${i}-l`, items.map((t, j) => ({ text: t, options: { bullet: true, breakLine: j < items.length - 1, paraSpaceAfter: 8 } })),
+    { x: x + 0.3, y: 2.25, w: 5.4, h: 2.3, fontSize: 16 });
 });
-card(s, "demo", 8.9, 1.4, 3.8, 3.6, C.accent1);
-text(s, "demo-h", "Canlı demo", { x: 9.15, y: 1.6, w: 3.3, h: 0.45, fontSize: 20, bold: true, color: C.background1 });
-text(s, "demo-b", [
-  { text: "Town05'ten bir kare: bikübik, L1, L1 + VGG, L1 → GAN yan yana, yakınlaştırılmış", options: { bullet: true, breakLine: true, paraSpaceAfter: 6 } },
-  { text: "Kare başına süre ölçümü", options: { bullet: true, breakLine: true, paraSpaceAfter: 6 } },
-  { text: "Yedek: ~1 dakikalık kayıtlı video", options: { bullet: true } },
-], { x: 9.15, y: 2.2, w: 3.35, h: 3.2, fontSize: 14, color: C.background1 });
-text(s, "repo", "Kod, modeller ve bütün sonuçlar: github.com/ishakturk/game-sr-perception-distortion", { x: 0.6, y: 5.35, w: 12.1, h: 0.4, fontSize: 14, color: C.text2 });
-s.addNotes("Konuşmacı: İshak (yaklaşık 0,5 dk), ardından demo (yaklaşık 1,5 dk). Görev dağılımını kısaca söyleyip teslim not defterindeki demo hücresine geçiyoruz: test şehrinden bir kareyi dört yöntemle büyütüp yakınlaştırılmış olarak gösteriyoruz ve süreyi ölçüyoruz. Canlı demo çalışmazsa kayıtlı videoyu açıyoruz.");
+text(s, "thanks", "Teşekkürler · Sorularınız?", { x: 0.6, y: 5.1, w: 12.1, h: 0.6, fontSize: 28, bold: true, fontFace: THEME.headFontFace });
+text(s, "repo", "Kod, modeller ve bütün sonuçlar: github.com/ishakturk/game-sr-perception-distortion", { x: 0.6, y: 5.8, w: 12.1, h: 0.4, fontSize: 14, color: C.text2 });
+s.addNotes("Konuşmacı: İshak (yaklaşık 0,5 dk). Görev dağılımını kısaca söyleyip teşekkür ediyor ve soruları alıyoruz.");
 
 (async () => {
   await pres.writeFile({ fileName: OUT });

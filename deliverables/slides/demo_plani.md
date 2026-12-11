@@ -19,15 +19,18 @@ node deliverables/slides/build_deck.js
 | 5 | Ana sonuçlar (Town05 tablosu) | Burak | 1,5 dk |
 | 6 | Algı–bozulma düzlemi ve hız | Burak | 1,5 dk |
 | 7 | Derinlik ablasyonu | İshak | 1,5 dk |
-| 8 | İyi ve kötü örnek, hata analizi | Burak | 1,5 dk |
+| 8 | İyi ve kötü örnek, hata analizi | Burak | 2 dk |
 | 9 | Sonuç ve sınırlar | Burak, İshak | 1,5 dk |
-| 10 | Görev dağılımı ve canlı demo | İshak | 0,5 + 1,5 dk |
-| | **Toplam** | | **14,5 dk** (0,5 dk pay) |
+| 10 | Görev dağılımı, sorular | İshak | 0,5 dk |
+| | **Toplam** | | **13,5 dk** (1,5 dk pay) |
 
 Geçişler: İshak 4. slayttan sonra sözü Burak'a, Burak 6. slayttan sonra ablasyon için
 İshak'a, İshak 7. slayttan sonra hata analizi için yeniden Burak'a verir.
 
-## Canlı demo (yaklaşık 1,5 dk)
+## Canlı demo
+
+Sunumdan çıkarıldı: slaytlarda canlı demo yok. `demo.py` ve yedek video, istenirse
+teslim not defterinde ya da soru-cevap sırasında kullanılmak üzere duruyor.
 
 Teslim not defterinin (#16) son hücresi ya da ayrı bir Colab hücresi:
 
