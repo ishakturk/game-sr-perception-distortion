@@ -132,3 +132,26 @@ def test_labels():
     assert Fg.label("espcn_gan_rgb", "tr") == "L1 → GAN (RGB)"
     assert Fg.label("bicubic", "tr") == "Bikübik"
     assert E.architecture("espcn_vgg_rgbd") == "espcn_rgbd"
+
+
+def test_depth_modes_are_methods_of_their_own(tmp_path, cache, checkpoint):
+    sources = [("bicubic", 0, "bicubic")] + E.checkpoint_sources([checkpoint])
+    expanded = E.with_depth_modes(sources, ["real", "zero", "shuffled"])
+    assert [m for m, _, _ in expanded] == ["bicubic", "espcn_l1_rgbd", "espcn_l1_rgbd+depth_zero",
+                                          "espcn_l1_rgbd+depth_shuffled"]
+    assert expanded[2][2] == (checkpoint, "zero")
+    assert E.with_depth_modes(sources) == sources
+    with pytest.raises(ValueError, match="depth mode"):
+        E.with_depth_modes(sources, ["noise"])
+
+    psnr = {m: [r["psnr"] for r in E.score_source(m, s, src, "val", cache, "cpu", with_lpips=False)]
+            for m, s, src in expanded[1:]}
+    assert psnr["espcn_l1_rgbd+depth_zero"] != psnr["espcn_l1_rgbd"]
+    assert psnr["espcn_l1_rgbd+depth_shuffled"] != psnr["espcn_l1_rgbd"]
+
+
+def test_ablation_methods_take_the_timing_of_their_architecture():
+    assert E.architecture("espcn_l1_rgbd_lindepth") == "espcn_rgbd"
+    assert E.architecture("espcn_gan_rgbd+depth_shuffled") == "espcn_rgbd"
+    assert E.architecture("espcn_vgg_rgb_lam0.1") == "espcn_rgb"
+    assert E.architecture("lanczos_usm") == "lanczos_usm"

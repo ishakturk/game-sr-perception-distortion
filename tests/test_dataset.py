@@ -152,6 +152,37 @@ def test_frame_dataset(cache):
     np.testing.assert_array_equal(item["hr"], D.network_input(val["hr_rgb"][1]))
 
 
+def test_shuffled_depth_index_takes_depth_from_another_sequence():
+    ids = [f"{kind}_town07_{seq:02d}_{k * 10:08d}" for kind in ("dynamic", "static")
+           for seq in range(4) for k in range(6)]
+    index = D.shuffled_depth_index(ids, seed=0)
+    assert sorted(index) == list(range(len(ids)))  # every depth map is used exactly once
+    for i, j in enumerate(index):
+        assert D.sequence_of(ids[j]) != D.sequence_of(ids[i])
+        assert ids[j][-8:] == ids[i][-8:]  # frame k takes frame k of the other sequence
+    np.testing.assert_array_equal(index, D.shuffled_depth_index(ids, seed=0))
+    assert not np.array_equal(index, D.shuffled_depth_index(ids, seed=1))
+    with pytest.raises(ValueError, match="two sequences"):
+        D.shuffled_depth_index(ids[:6])
+
+
+def test_frame_dataset_depth_modes(cache):
+    cache_dir, _, val = cache
+    real = D.FrameDataset(cache_dir, "val", use_depth=True)
+    zero = D.FrameDataset(cache_dir, "val", use_depth=True, depth_mode="zero")
+    shuffled = D.FrameDataset(cache_dir, "val", use_depth=True, depth_mode="shuffled")
+    for i in range(2):
+        np.testing.assert_array_equal(zero[i]["lr"][:3], real[i]["lr"][:3])
+        assert not zero[i]["lr"][3].any()
+        np.testing.assert_array_equal(shuffled[i]["lr"][:3], real[i]["lr"][:3])
+        np.testing.assert_array_equal(shuffled[i]["lr"][3], real[1 - i]["lr"][3])  # two sequences swap
+        np.testing.assert_array_equal(shuffled[i]["hr"], real[i]["hr"])
+    with pytest.raises(ValueError, match="depth input"):
+        D.FrameDataset(cache_dir, "val", use_depth=False, depth_mode="zero")
+    with pytest.raises(ValueError, match="depth_mode"):
+        D.FrameDataset(cache_dir, "val", use_depth=True, depth_mode="flat")
+
+
 def test_dataloader_batches(cache):
     torch = pytest.importorskip("torch")
     loader = torch.utils.data.DataLoader(D.PatchDataset(cache[0], "train", lr_patch=8, use_depth=True),

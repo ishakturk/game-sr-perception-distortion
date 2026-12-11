@@ -194,6 +194,39 @@ def test_predict_split_writes_contract_pngs(tmp_path, cache, inputs):
     np.testing.assert_array_equal(written, expected)
 
 
+def test_predict_split_depth_ablation_is_a_method_of_its_own(tmp_path, cache):
+    run_dir = T.train(tiny("rgbd", iterations=2, val_every=2, ckpt_every=2), 1, tmp_path / "runs", cache, "cpu")
+    real = P.predict_split(run_dir / "best.pt", "val", tmp_path / "outputs", cache, "cpu")
+    zero = P.predict_split(run_dir / "best.pt", "val", tmp_path / "outputs", cache, "cpu", depth_mode="zero")
+    shuffled = P.predict_split(run_dir / "best.pt", "val", tmp_path / "outputs", cache, "cpu",
+                               depth_mode="shuffled")
+    assert (zero, shuffled) == (tmp_path / "outputs" / "tiny_rgbd+depth_zero" / "1",
+                                tmp_path / "outputs" / "tiny_rgbd+depth_shuffled" / "1")
+    assert real == tmp_path / "outputs" / "tiny_rgbd" / "1"
+    assert sorted(p.stem for p in zero.glob("*.png")) == sorted(VAL_IDS)
+    rgb_dir = T.train(tiny("rgb", iterations=2, val_every=2, ckpt_every=2), 1, tmp_path / "runs", cache, "cpu")
+    with pytest.raises(ValueError, match="depth input"):
+        P.predict_split(rgb_dir / "best.pt", "val", tmp_path / "outputs", cache, "cpu", depth_mode="zero")
+
+
+def test_score_checkpoint_depth_modes(tmp_path, cache, random_lpips):
+    run_dir = T.train(tiny("rgbd", iterations=2, val_every=2, ckpt_every=2), 0, tmp_path, cache, "cpu")
+    scores = {m: T.score_checkpoint(run_dir / "best.pt", cache, "cpu", depth_mode=m)
+              for m in ("real", "zero", "shuffled")}
+    history = json.loads((run_dir / "history.json").read_text())
+    assert scores["real"]["val_psnr_y"] == pytest.approx(history["val"][-1]["val_psnr_y"])
+    assert [s["depth"] for s in scores.values()] == ["real", "zero", "shuffled"]
+    assert scores["zero"]["val_psnr_y"] != pytest.approx(scores["real"]["val_psnr_y"])
+
+
+def test_committed_depth_norm_ablation_config():
+    log = T.load_config(CONFIGS / "espcn_l1_rgbd.yaml")
+    linear = T.load_config(CONFIGS / "ablation" / "espcn_l1_rgbd_lindepth.yaml")
+    assert linear["method"] == "espcn_l1_rgbd_lindepth" and linear["data"]["depth_norm"] == "linear"
+    linear["method"], linear["data"]["depth_norm"] = log["method"], "log"
+    assert linear == log
+
+
 def test_upscale_frame_needs_depth_for_rgbd(tmp_path, cache):
     run_dir = T.train(tiny("rgbd", iterations=2, val_every=2, ckpt_every=2), 0, tmp_path, cache, "cpu")
     model, _ = load_model(run_dir / "best.pt")

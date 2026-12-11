@@ -282,6 +282,96 @@ comparison. The L1 starting points are at 30.32 – 30.33 dB and LPIPS 0.135 –
 - Cost: 80 ms per iteration with three runs sharing the L4, about 13 minutes per run
   including validation (about an eighth of a perceptual run).
 
+## Ablations (#12)
+
+Three ablations of the depth input and the loss weight. Nothing is tuned on them, and their
+final numbers come from Town05 through the evaluation (#10) after the experiment freeze.
+
+**Depth normalisation.** `configs/ablation/espcn_l1_rgbd_lindepth.yaml` is `espcn_l1_rgbd`
+with linear instead of log depth: d / d_max with the same global d_max = 1000 m
+(`gamesr.data.normalize_depth`). Model, loss, iterations and checkpoint selection are
+unchanged. The notebook's `STAGE = "depth_norm"` trains it for seeds 0, 1, 2 (about 13 minutes
+per run). Linear depth squeezes the nearby scene, where the texture is, into the bottom of
+[0, 1]: the first 10 m use 1 % of the range, against 35 % with log depth.
+
+**Does the network use depth?** Each RGB-D checkpoint is run at test time with:
+
+| Mode | Depth channel |
+|---|---|
+| `real` | the frame's own depth |
+| `zero` | 0 everywhere (the normalised channel) |
+| `shuffled` | the depth of a frame from another sequence (`gamesr.data.shuffled_depth_index`) |
+
+In `shuffled`, the sequences are put in a random order (seed 0) and each takes its depth from
+the next one, frame k from frame k. No frame keeps a depth map from its own sequence, whose
+camera and scene are nearly the same, and every depth map is used once. If depth matters,
+`zero` and `shuffled` lose quality; if they do not, the RGB-D models ignore the fourth channel.
+
+- On Town07, the notebook's depth-usage cell scores every RGB-D checkpoint in the three modes
+  and writes `results/ablation/depth_usage_town07.csv`.
+- On Town05, the evaluation (#10) scores the three modes with all metrics, each mode as a
+  method of its own (`<method>+depth_<mode>`), in a results folder of its own so the main table
+  keeps the six methods. It runs in the same session as the main Town05 evaluation, once, after
+  the experiment freeze. The whole Town05 session, in this order (`worst` reads the main
+  table's `results/test/per_image.csv`):
+
+  ```bash
+  # main table (#10)
+  python -m gamesr.evaluate run --split test --freeze                    # results/test/
+  python -m gamesr.evaluate summarize --split test
+  python -m gamesr.figures --split test --lang en tr
+  # depth ablation (#12)
+  python -m gamesr.evaluate run --split test --freeze --out results/ablation \
+      --checkpoints "checkpoints/espcn_*rgbd*/seed*.pt" --depth real zero shuffled
+  python -m gamesr.ablation depth-table --split test   # results/ablation/depth_test.{csv,md}
+  # failure analysis (#11)
+  python -m gamesr.analysis regions --split test --freeze                # results/failure/test/
+  python -m gamesr.analysis summarize --split test
+  python -m gamesr.analysis worst --split test
+  ```
+
+  `depth-table` gives the `real` scores (mean ± std over seeds), the change of `zero` and
+  `shuffled` against `real` (mean ± std over seeds of the per-seed differences) and linear
+  against log normalisation. `gamesr.predict --depth zero shuffled` writes the same modes as
+  PNGs (`outputs/<method>+depth_<mode>/<seed>/`) for visual comparisons.
+
+**Town07 results** (`results/ablation/depth_usage_town07.csv`, the selected checkpoints, seeds
+0-2, mean ± std; Δ is the mode minus `real`):
+
+| Method | `real` PSNR-Y / LPIPS / ρ | `zero` Δ PSNR-Y / Δ LPIPS | `shuffled` Δ PSNR-Y / Δ LPIPS |
+|---|---|---|---|
+| `espcn_l1_rgbd` (log depth) | 30.330 ± 0.001 / 0.1359 ± 0.0017 / 0.130 | −0.030 / +0.0018 | −0.000 / +0.0055 |
+| `espcn_l1_rgbd_lindepth` | 30.337 ± 0.006 / 0.1355 ± 0.0012 / 0.130 | +0.001 / +0.0019 | −0.009 / +0.0075 |
+| `espcn_vgg_rgbd` | 29.651 ± 0.164 / 0.1111 ± 0.0008 / 0.585 | −0.099 / −0.0008 | +0.000 / +0.0118 |
+| `espcn_gan_rgbd` | 29.709 ± 0.042 / 0.1241 ± 0.0010 / 0.495 | +0.233 / −0.0083 | −0.031 / +0.0382 |
+
+The `real` rows reproduce the numbers of the training runs, so the check scores the same
+checkpoints the same way.
+
+- **Normalisation does not matter.** Linear depth ends where log depth does (+0.007 dB,
+  −0.0004 LPIPS), within the seed spread. Its `zero` mode leaves PSNR-Y unchanged, because with
+  linear depth almost the whole scene already sits near 0.
+- **Depth hardly moves PSNR-Y.** A wrong depth map (`shuffled`) changes PSNR-Y by at most
+  0.03 dB for every loss: depth does not steer the low-frequency content that PSNR measures.
+- **The perceptual models rely on depth more.** `shuffled` raises LPIPS by 0.006 (L1), 0.012
+  (VGG) and 0.038 (GAN), in every seed: the stronger the perceptual term, the more the network
+  uses depth to decide where to put texture, and wrong depth puts it in the wrong place (ρ stays
+  the same).
+- **The GAN RGB-D model is better without depth.** `zero` makes it better on both axes in all
+  three seeds (+0.23 dB, −0.008 LPIPS) and halves ρ (0.495 → 0.268). With depth it adds texture
+  that LPIPS does not reward; this is the excess ρ of the RGB-D GAN runs over the RGB ones
+  (0.495 against 0.327). A zero channel is a test-time manipulation, not a method of the study,
+  so it stays an ablation finding and is not selected.
+- `espcn_vgg_rgbd` in `zero` changes PSNR-Y by −0.09, +0.18 and −0.39 dB in seeds 0-2: the
+  sign depends on the seed, while its LPIPS is slightly lower in every seed (−0.0005 to
+  −0.0012).
+
+**λ curve.** `python -m gamesr.ablation lambda-curve --lang en tr` draws both λ sweeps (Town07,
+RGB, seed 0) in the perception-distortion plane from the committed sweep CSVs:
+`results/ablation/lambda_curve.png` (English) and `lambda_curve_tr.png` (Turkish, decimal
+comma), in the loss colours of the main figures (`gamesr.figures`: L1 blue, VGG orange, GAN
+green).
+
 ## Committed artefacts
 
 `--export` copies the finished run into the repository:

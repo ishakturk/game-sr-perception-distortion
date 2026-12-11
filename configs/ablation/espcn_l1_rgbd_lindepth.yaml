@@ -1,0 +1,8 @@
+# Depth-normalisation ablation (issue #12): espcn_l1_rgbd with linear instead of log depth,
+# d / d_max with the same global d_max = 1000 m (gamesr.data.normalize_depth). Everything
+# else, including the 30,000 iterations and PSNR-Y selection, is that of espcn_l1_rgbd.
+base: ../espcn_l1_rgbd.yaml
+method: espcn_l1_rgbd_lindepth
+
+data:
+  depth_norm: linear

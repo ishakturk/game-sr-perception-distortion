@@ -1,6 +1,6 @@
 """Evaluate outputs/<method>/<seed>/*.png against ground truth; aggregate mean +- std.
 
-Owner: @Burakcanoztolan · Tracking issue: #10
+Owner: @Burakcanoztolan · Tracking issue: #10, #12 (test-time depth modes)
 
 Two ways to get per-image metrics, with identical results (predictions are quantised to
 8 bits exactly like the PNGs of the interface contract):
@@ -17,6 +17,16 @@ Usage (Colab)::
 
 **Town05 (test) is evaluated once, after the experiment freeze**: ``run --split test`` needs
 ``--freeze``, which records the date, commit and methods in ``results/test/FREEZE.md``.
+
+Depth ablation (#12): ``--depth real zero shuffled`` also runs every RGB-D checkpoint with a
+zero depth channel and with the depth of a frame from another sequence
+(``gamesr.data.FrameDataset``), as methods of their own, ``<method>+depth_<mode>`` (the
+folder names of ``gamesr.predict``). The ablation goes to its own results folder, so the main
+table keeps the six methods::
+
+    python -m gamesr.evaluate run --split test --freeze --out results/ablation \\
+        --checkpoints "checkpoints/espcn_*rgbd*/seed*.pt" --depth real zero shuffled
+    python -m gamesr.ablation depth-table --split test   # -> results/ablation/depth_test.{csv,md}
 
 Aggregation (:func:`summarize`): every metric is averaged over the images of one (method,
 seed); learned methods then report mean ± std **over seeds** (0, 1, 2). Classical methods are
@@ -84,16 +94,49 @@ def checkpoint_sources(paths) -> list[tuple[str, int, Path]]:
     return out
 
 
+def with_depth_modes(sources, modes=("real",)) -> list[tuple[str, int, object]]:
+    """One source per test-time depth mode (#12). ``real`` keeps every source as it is; for
+    ``zero`` and ``shuffled`` each RGB-D checkpoint becomes ``(<method>+depth_<mode>, seed,
+    (path, mode))``. Classical methods and RGB checkpoints take only ``real``."""
+    from .data import DEPTH_MODES
+    from .predict import method_name
+
+    unknown = set(modes) - set(DEPTH_MODES)
+    if unknown:
+        raise ValueError(f"unknown depth mode(s) {sorted(unknown)}; choose from {DEPTH_MODES}")
+    out = []
+    for method, seed, source in sources:
+        rgbd = not isinstance(source, str) and _checkpoint_inputs(source) == "rgbd"
+        for mode in modes:
+            if mode == "real":
+                out.append((method, seed, source))
+            elif rgbd:
+                out.append((method_name(method, mode), seed, (Path(source), mode)))
+    return out
+
+
+def _checkpoint_inputs(path) -> str:
+    meta = torch.load(path, map_location="cpu", weights_only=True)
+    return meta["config"]["model"].get("inputs", "rgb")
+
+
 def _predictor(source, device):
-    """``(use_depth, depth_norm, fn)`` with ``fn(lr (1,C,h,w)) -> sr (1,3,H,W)`` in [0, 1]."""
+    """``(use_depth, depth_norm, fn)`` with ``fn(lr (1,C,h,w)) -> sr (1,3,H,W)`` in [0, 1].
+    ``source`` is a classical method name, a checkpoint path, or ``(path, depth_mode)``
+    (:func:`with_depth_modes`; the mode is read with :func:`_depth_mode`)."""
     if isinstance(source, str):
         from .baselines import get_method
 
         return False, "log", get_method(source)
     from .models import load_model
 
-    model, meta = load_model(source, device)
+    model, meta = load_model(source[0] if isinstance(source, tuple) else source, device)
     return model.in_channels == 4, meta["config"]["data"]["depth_norm"], model.upscale
+
+
+def _depth_mode(source) -> str:
+    """Test-time depth mode of a source: ``real`` unless it is ``(path, mode)``."""
+    return source[1] if isinstance(source, tuple) else "real"
 
 
 def _quantise(sr: torch.Tensor) -> torch.Tensor:
@@ -104,10 +147,10 @@ def _quantise(sr: torch.Tensor) -> torch.Tensor:
 # --------------------------------------------------------------------------- per-image metrics
 
 
-def _frames(split, cache_dir, use_depth=False, depth_norm="log", limit=None):
+def _frames(split, cache_dir, use_depth=False, depth_norm="log", limit=None, depth_mode="real"):
     from .data import FrameDataset
 
-    ds = FrameDataset(cache_dir, split, use_depth=use_depth, depth_norm=depth_norm)
+    ds = FrameDataset(cache_dir, split, use_depth=use_depth, depth_norm=depth_norm, depth_mode=depth_mode)
     n = len(ds) if limit is None else min(limit, len(ds))
     return ds, n
 
@@ -117,7 +160,7 @@ def score_source(method, seed, source, split, cache_dir=None, device=None, limit
     """Per-image metrics of one (method, seed), computed on the fly."""
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     use_depth, depth_norm, fn = _predictor(source, device)
-    ds, n = _frames(split, cache_dir, use_depth, depth_norm, limit)
+    ds, n = _frames(split, cache_dir, use_depth, depth_norm, limit, _depth_mode(source))
     rows = []
     with torch.inference_mode():
         for i in range(n):
@@ -242,10 +285,12 @@ def summarize(per_image: pd.DataFrame, timing_csv: str | Path | None = RESULTS /
 
 
 def architecture(method: str) -> str:
-    """Timing row of a method: ESPCN variants share one architecture per input type."""
-    if method in CLASSICAL:
-        return method
-    return "espcn_rgbd" if method.endswith("_rgbd") else "espcn_rgb"
+    """Timing row of a method: ESPCN variants share one architecture per input type, the
+    ablations included (``espcn_l1_rgbd_lindepth``, ``espcn_gan_rgbd+depth_zero``)."""
+    base = method.split("+", 1)[0]
+    if base in CLASSICAL:
+        return base
+    return "espcn_rgbd" if "rgbd" in base.split("_") else "espcn_rgb"
 
 
 def _timing(path) -> dict:
@@ -305,6 +350,8 @@ def write_summary(split="val", out_root=RESULTS, timing_csv=RESULTS / "timing.cs
 
 
 def main() -> None:
+    from .data import DEPTH_MODES
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="per-image metrics -> results/<split>/per_image.csv")
@@ -318,6 +365,8 @@ def main() -> None:
     r.add_argument("--limit", type=int, default=None, help="first N frames only (debug)")
     r.add_argument("--out", default=str(RESULTS))
     r.add_argument("--freeze", action="store_true", help="required once for --split test")
+    r.add_argument("--depth", nargs="+", default=["real"], choices=DEPTH_MODES,
+                   help="test-time depth of RGB-D checkpoints (#12): zero / shuffled are methods of their own")
     s = sub.add_parser("summarize", help="results/<split>/main.csv and main.md")
     s.add_argument("--split", default="val", choices=["val", "test"])
     s.add_argument("--out", default=str(RESULTS))
@@ -331,6 +380,7 @@ def main() -> None:
             sources = checkpoint_sources(paths)
         else:
             sources = default_sources(args.methods)
+        sources = with_depth_modes(sources, args.depth)
         run(args.split, sources, args.cache, args.device, args.out, args.from_png, args.limit, args.freeze)
     else:
         write_summary(args.split, args.out, args.timing)
