@@ -10,9 +10,11 @@ Conventions shared by every metric (they are stated once in the report, Section 
   evaluation can run on the GPU); NumPy inputs run on the CPU. Precision is float64 on the
   CPU and float32 on a GPU (:func:`compute_dtype`).
 - **Border crop.** Following the standard SR protocol, ``crop = scale`` pixels are removed from
-  every side before any metric is averaged (for x2: 2 pixels). Filters (SSIM window, Sobel,
-  high-pass) are applied to the full frame first, so the crop also removes their boundary
-  effects.
+  every side before any metric is averaged (for x2: 2 pixels). The Sobel and high-pass filters
+  are applied to the full frame first, so the crop also removes their boundary effects. SSIM
+  is computed on the cropped frame and keeps only windows that fit entirely inside it (as in
+  Wang et al. and ``skimage``), so its average covers another ``SSIM_WIN // 2`` = 5 pixels
+  less on every side.
 - **Y channel.** PSNR and SSIM use the ITU-R BT.601 luma of the standard SR protocol (MATLAB
   ``rgb2ycbcr``), :math:`Y = (16 + 65.481 R + 128.553 G + 24.966 B) / 255`.
   Sobel edge error and the HF energy ratio use full-range luma
