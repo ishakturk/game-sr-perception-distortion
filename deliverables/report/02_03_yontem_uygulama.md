@@ -223,9 +223,8 @@ $\rho < 1$ eksik ayrıntıyı (bulanıklığı), $\rho > 1$ referanstan fazla y�
 algısal benzerliği ölçer; ρ ise ikisinin arasındaki farkın kaynağını, yani ağın ayrıntı ekleyip
 eklemediğini gösterir.
 
-**Raporlama.** Her metrik önce bir (yöntem, tohum) çifti için kareler üzerinden ortalanır;
-öğrenilen yöntemler için 0, 1, 2 tohumları üzerinden ortalama ± standart sapma verilir. Klasik
-yöntemler deterministik olduğundan, onlar için ± değeri kareler arasındaki standart sapmadır.
+**Raporlama.** Öğrenilen yöntemler için 0, 1, 2 tohumları üzerinden ortalama ± standart sapma,
+deterministik klasik yöntemler için kareler arası standart sapma verilir.
 
 ## 2.7 Eğitim algoritması ve sistem akışı
 
@@ -313,10 +312,8 @@ kullanıldı. Kareler CARLA [Dosovitskiy 2017] / Unreal Engine 4 ile üretilmiş
 | Gökyüzü | 32,29 | 32,23 | 28,36 |
 | Bitki örtüsü | 9,43 | 22,50 | 7,03 |
 | Bina | 8,02 | 5,58 | 13,21 |
-| Kaldırım | 5,06 | 3,87 | 6,61 |
-| Arazi | 1,50 | 6,05 | 0,98 |
 | İnce yapılar (direk + trafik ışığı + trafik levhası) | 1,45 | 0,96 | 0,96 |
-| Diğer sınıflar | 9,84 | 5,35 | 9,47 |
+| Diğer (kaldırım ve arazi dahil) | 16,40 | 15,27 | 17,06 |
 
 Town07 daha kırsal ve yeşildir; Town05'te bina ve köprü payı daha yüksektir. Gökyüzü dışındaki
 ortanca derinlik eğitimde 10,7 m, Town07'de 10,8 m, Town05'te 12,2 m'dir.
