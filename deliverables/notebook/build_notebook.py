@@ -1,6 +1,8 @@
 """Build the submission notebook (#16) from the course template's section order.
 
-Writes ``deliverables/notebook/gamesr_proje.ipynb`` (outputs empty). Markdown is Turkish (a
+Writes ``deliverables/notebook/gamesr_proje.ipynb`` (outputs empty). The committed .ipynb is the
+executed copy (Restart & Run All on a Colab L4), so rebuilding drops its outputs: run it again on
+Colab and commit the downloaded copy. Markdown is Turkish (a
 course deliverable); code and comments are English. Edit the cells here, not in the .ipynb::
 
     python deliverables/notebook/build_notebook.py
