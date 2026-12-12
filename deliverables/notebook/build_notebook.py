@@ -932,7 +932,7 @@ def demo(frame_id: str = DEMO_FRAME, size: int = 192, seed: int = 0):
 if DATA_OK:
     demo(DEMO_FRAME)
 else:
-    display(ShowImage(filename=str(REPO / "deliverables" / "slides" / "img" / "en_kotu_kare.png"), width=1100))
+    display(ShowImage(filename=str(REPO / "results" / "failure" / "test" / "worst_espcn_l1_rgb_logrho_tr.jpg"), width=1100))
 """)
 
 
