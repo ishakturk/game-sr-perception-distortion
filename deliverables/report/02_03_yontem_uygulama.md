@@ -95,7 +95,7 @@ $$
 \mathcal{L}_{1}(\hat y, y) = \frac{1}{3\, rH\, rW} \sum_{c, i, j} \big|\hat y_{c i j} - y_{c i j}\big| \tag{7}
 $$
 
-**Algısal (VGG) kayıp.** ImageNet ile eğitilmiş, dondurulmuş VGG19 ağının $l = $ `conv5_4`
+**Algısal (VGG) kayıp.** ImageNet ile eğitilmiş, dondurulmuş VGG19 ağının `conv5_4` ($l$)
 katmanındaki (ReLU'dan önce, ESRGAN'daki gibi [Wang 2018]) öznitelik haritası $\phi_l$ ile:
 
 $$
@@ -134,12 +134,10 @@ oluşur; spektral normalizasyon kullanır [Miyato 2018] ve 661.185 parametrelidi
 görüntüyü görür, derinliği görmez; bu yüzden RGB ve RGB-D üreteçleri aynı ayırt ediciyi kullanır.
 Her iterasyonda önce üreteç, ardından aynı yığın üzerinde ayırt edici bir adım güncellenir.
 
-İlk denemede iki ağ için de Adam ($\beta_1 = 0{,}9$) ve aynı öğrenme oranı (10⁻⁴) kullanıldığında
-ayırt edici şans düzeyinde kaldı ve yaklaşık 2.500. iterasyonda çöktü; sabit bir ayırt edici
-çekişmeli gradyan vermediği için üreteç L1 modeline geri döndü. Bu nedenle iki zaman ölçekli
-güncelleme (TTUR; ayırt edici 4×10⁻⁴, üreteç 10⁻⁴) [Heusel 2017] ve iki ağ için de
-$\beta_1 = 0{,}5$ [Radford 2016] kullanıldı. Bu ayarlarla yapılan hiçbir koşuda çöküş olmadı;
-iki değişiklikten hangisinin çöküşü önlediği ayrıca denenmedi.
+İlk denemede (iki ağ için de Adam, $\beta_1 = 0{,}9$, öğrenme oranı 10⁻⁴) ayırt edici yaklaşık
+2.500. iterasyonda çöktü ve üreteç L1 modeline geri döndü. Bu nedenle iki zaman ölçekli güncelleme
+(TTUR; ayırt edici 4×10⁻⁴, üreteç 10⁻⁴) [Heusel 2017] ve $\beta_1 = 0{,}5$ [Radford 2016]
+kullanıldı; bu ayarlarla hiçbir koşuda çöküş olmadı.
 
 ## 2.5 λ ve kontrol noktası seçimi
 
@@ -239,12 +237,10 @@ Girdi: yapılandırma (girdi: RGB / RGB-D, kayıp ağırlıkları), tohum s,
 Çıktı: seçilen kontrol noktası θ*
 
  1  Bütün rastgelelikleri s ile başlat (deterministik çekirdekler)
- 2  if GAN ince ayarı: θ ← aynı girdi ve aynı tohumlu L1 modeli; D'yi rastgele başlat
-    else:             θ'yi rastgele başlat
+ 2  θ ← GAN ince ayarında aynı girdi ve tohumlu L1 modeli, değilse rastgele; D rastgele
  3  for t = 1 … T:                                   # T = 30.000 (L1, VGG), 5.000 (GAN)
- 4      Her eğitim karesinden 16 kez rastgele, hizalı LR 96×96 / HR 192×192 yama kes;
-        0,5 olasılıkla yatay çevir (RGB ve derinlik birlikte); 16 yamalık yığın oluştur
-        (sıra yalnızca (s, epok)'a bağlıdır)
+ 4      16 hizalı LR 96×96 / HR 192×192 yama kes, 0,5 olasılıkla yatay çevir
+        (RGB ve derinlik birlikte); sıra yalnızca (s, epok)'a bağlıdır (Bölüm 3.3)
  5      ŷ ← f_θ(z)                                    # Denk. (3)–(5)
  6      θ ← Adam adımı, ∇_θ L  (L: Denk. (7), (9) ya da (12))
  7      if GAN: D ← Adam adımı, ∇_D L_D(D(y), D(ŷ))    # Denk. (10), aynı yığın
@@ -303,15 +299,11 @@ kullanıldı. Kareler CARLA [Dosovitskiy 2017] / Unreal Engine 4 ile üretilmiş
 | Özellik | Değer |
 |---|---|
 | Kaynak | Hugging Face `LLLebin/GameIR`, `mini_dataset/{train,test}/GameIR-SR` |
-| Lisans | MIT |
-| Motor | CARLA / Unreal Engine 4 |
+| Lisans, motor | MIT; CARLA / Unreal Engine 4 |
 | Çözünürlük | LR 960×720 (720p), HR 1920×1440 (1440p), ×2 |
 | Kare başına veri | RGB, derinlik ve anlamsal bölütleme, her iki çözünürlükte ayrı üretilmiş; kamera matrisleri |
 | Yapı | 8 şehir × 2 tür (dinamik trafik / statik) × 20 dizi × 6 kare (her 10. kare) = 1.920 kare |
-| Eğitim | Town01–04, 06, 08: 240 dizi, 1.440 kare |
-| Doğrulama | Town07: 40 dizi, 240 kare |
-| Test | Town05: 40 dizi, 240 kare |
-| Eksik dosya | yok |
+| Bölme | eğitim Town01–04, 06, 08 (1.440 kare); doğrulama Town07 (240); test Town05 (240); eksik dosya yok |
 
 **Tablo 3.2. Sınıf dağılımı (HR piksel payı, %; küme başına rastgele 40 kare).**
 
@@ -335,20 +327,13 @@ Bölme şehir düzeyindedir: bir şehrin bütün dizileri tek bir kümededir. Ay
 neredeyse aynı kamera konumundan ve sahneden geldiği için kare ya da dizi düzeyinde rastgele bir
 bölme, eğitim ve test arasında sahne sızıntısına yol açardı. Bölme dosyaları (`splits/*.csv`)
 depoya işlenmiştir ve her oturumda önbellekteki karelerin bu listelerle birebir aynı olduğu
-denetlenir.
-
-- Bütün ayarlamalar (iterasyon bütçesi, λ ve $\lambda_{\mathrm{adv}}$ taramaları, kontrol noktası
-  seçimi, USM parametreleri) yalnızca Town07'de yapıldı.
-- Town05 (test) deney dondurulduktan sonra bir kez değerlendirildi (11 Aralık 2026, commit
-  `91ea0f1`); değerlendirme betiği `--freeze` olmadan test kümesini çalıştırmayı reddeder ve
-  dondurma kaydını (`results/test/FREEZE.md`) otomatik yazar.
+denetlenir. Bütün ayarlamalar yalnızca Town07'de yapıldı; Town05 deney dondurulduktan sonra bir
+kez değerlendirildi (Bölüm 6.2).
 
 ## 3.3 Ön işleme ve veri artırma
 
-**Kod çözme ve önbellek.** PNG'lerin her eğitim örneğinde yeniden çözülmesi (bir örnek için
-yaklaşık 174 ms) eğitimde darboğaz olacağından bütün kareler bir kez çözülüp NumPy dizileri
-olarak önbelleğe alındı (Google Drive'da saklanıp her oturumda yerel diske kopyalanır).
-Derinlik, CARLA'nın 24 bitlik kodlamasından metreye çevrilir:
+**Kod çözme.** Bütün kareler bir kez çözülüp NumPy dizileri olarak önbelleğe alındı. Derinlik,
+CARLA'nın 24 bitlik kodlamasından metreye çevrilir:
 
 $$
 d = 1000 \cdot \frac{R + 256\, G + 256^2\, B}{256^3 - 1} \;\; \text{m} \tag{20}
@@ -373,22 +358,18 @@ devam ettirilen bir koşu, kesintisiz bir koşuyla aynı yığınları görür.
 
 ## 3.4 Hiperparametreler
 
-**Tablo 3.3. Hiperparametreler.**
+**Tablo 3.3. Hiperparametreler.** Bütün koşularda yama LR 96×96 / HR 192×192, yığın boyutu 16,
+aktivasyon tanh, ağırlık azaltma 0 ve tohumlar 0, 1, 2'dir.
 
 | | L1 | L1 + λ·VGG | L1 → GAN |
 |---|---|---|---|
 | Başlangıç | rastgele | rastgele | aynı tohumlu L1 modeli |
 | Kayıp | Denk. (7) | Denk. (9), λ = 0,1, VGG19 `conv5_4` | Denk. (12), λ_adv = 0,1 |
-| Yama (LR / HR) | 96×96 / 192×192 | aynı | aynı |
-| Yığın boyutu | 16 | 16 | 16 |
 | İterasyon | 30.000 | 30.000 | 5.000 |
 | Optimizasyon (üreteç) | Adam (0,9; 0,999), 10⁻³ → 10⁻⁵ kosinüs | aynı | Adam (0,5; 0,999), 10⁻⁴ → 10⁻⁶ kosinüs |
 | Optimizasyon (ayırt edici) | – | – | Adam (0,5; 0,999), 4×10⁻⁴ sabit |
-| Ağırlık azaltma | 0 | 0 | 0 |
-| Aktivasyon | tanh | tanh | tanh |
 | Doğrulama | 1.000 iterasyonda bir, 240 Town07 karesi | aynı | 500 iterasyonda bir ve iterasyon 0 |
 | Kontrol noktası seçimi | en yüksek PSNR-Y | en düşük LPIPS | en düşük LPIPS (iterasyon 0 hariç) |
-| Tohumlar | 0, 1, 2 | 0, 1, 2 | 0, 1, 2 |
 | Koşu süresi (L4, 3 koşu paralel) | ~15 dk | ~1 sa 50 dk | ~13 dk |
 
 İterasyon bütçesi L1 koşuları bitmeden önce belirlenen bir kurala bağlandı: son 5.000 iterasyonda
@@ -397,28 +378,13 @@ arasında 0,026 dB'den az değiştiği için 30.000 iterasyon korundu.
 
 ## 3.5 Donanım, yazılım ve tekrarlanabilirlik
 
-| | |
-|---|---|
-| Eğitim ve süre ölçümü | Google Colab, NVIDIA L4 (24 GB), sürücü 580.82.07 |
-| Değerlendirme (Town07, Town05) | Google Colab, NVIDIA T4; metrikler donanımdan bağımsızdır, süreler yalnızca L4'te ölçüldü |
-| Yazılım | Python 3.13, PyTorch 2.14.1, CUDA 13.0, cuDNN 9.29, torchvision (VGG19 ImageNet ağırlıkları), `lpips` 0.1 (AlexNet) |
-| Kod | `github.com/ishakturk/game-sr-perception-distortion`, `gamesr` paketi, pytest birim testleri |
-| Tekrarlanabilirlik | 3 tohum (0, 1, 2); deterministik çekirdekler; veri sırası yalnızca (tohum, epok)'a bağlı; yapılandırması değişmiş bir koşunun devam ettirilmesi reddedilir |
-
-Tekrarlanabilirliğin bir sınaması olarak, λ taramalarındaki 0,1'lik koşu ile ana deneydeki
-tohum 0 koşusu (aynı yapılandırma, aynı tohum) aynı kontrol noktasını ve aynı doğrulama
-değerlerini verdi. Eğitilen bütün modeller (kontrol noktası başına ~115 KB) ve eğitim geçmişleri
-depoya işlenmiştir.
-
-**Denklemler ve kod.** Her denklemin karşılığı `gamesr` paketindedir ve teslim not defterinde (#16)
-bir kod hücresiyle gösterilir:
-
-| Denklem | Kod |
-|---|---|
-| (3), (4) | `gamesr.models.ESPCN` (`nn.PixelShuffle`) |
-| (5), (6) | `gamesr.data.normalize_depth` |
-| (7)–(9) | `gamesr.losses.L1Loss`, `VGGLoss`, `CompositeLoss` |
-| (10)–(12) | `gamesr.losses.discriminator_loss`, `generator_adv_loss`; `gamesr.models.PatchDiscriminator` |
-| (13)–(18) | `gamesr.metrics.rgb_to_y`, `psnr`, `ssim`, `lpips`, `sobel_edge_error`, `highpass`, `hf_energy_ratio` |
-| (19) | `gamesr.timing.espcn_macs` |
-| (20) | `gamesr.data.decode_depth` |
+Eğitim ve bütün süre ölçümleri Google Colab'da NVIDIA L4 (24 GB, sürücü 580.82.07), Town07 ve
+Town05 değerlendirmeleri NVIDIA T4 üzerinde yapıldı; metrikler donanımdan bağımsızdır. Yazılım:
+Python 3.13, PyTorch 2.14.1, CUDA 13.0, cuDNN 9.29, torchvision (VGG19 ImageNet ağırlıkları) ve
+`lpips` 0.1 (AlexNet). Kod, `gamesr` paketi ve birim testleriyle birlikte
+`github.com/ishakturk/game-sr-perception-distortion` adresindedir; her denklemin karşılığı olan kod
+Ek A'da verilmiştir. Bütün rastgelelikler tohuma bağlıdır, çekirdekler deterministiktir ve
+yapılandırması değişmiş bir koşunun devam ettirilmesi reddedilir. Tekrarlanabilirliğin bir sınaması
+olarak, λ taramalarındaki 0,1'lik koşu ile ana deneydeki tohum 0 koşusu (aynı yapılandırma, aynı
+tohum) aynı kontrol noktasını ve aynı doğrulama değerlerini verdi. Eğitilen bütün modeller (kontrol
+noktası başına ~115 KB) depoya işlenmiştir.
