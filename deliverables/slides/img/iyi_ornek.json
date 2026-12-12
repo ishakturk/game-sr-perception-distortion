@@ -1,0 +1,17 @@
+{
+ "frame": "static_town05_08_00000000",
+ "label": "bina",
+ "y": 544,
+ "x": 0,
+ "size": 256,
+ "frame_lpips": {
+  "bicubic": 0.0811371579766273,
+  "lanczos_usm": 0.0817414373159408,
+  "espcn_l1_rgb": 0.0632182732224464,
+  "espcn_l1_rgbd": 0.0624420121312141,
+  "espcn_vgg_rgb": 0.0505026653409004,
+  "espcn_vgg_rgbd": 0.049520157277584,
+  "espcn_gan_rgb": 0.059383574873209,
+  "espcn_gan_rgbd": 0.0658057406544685
+ }
+}
