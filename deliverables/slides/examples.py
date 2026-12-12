@@ -178,6 +178,8 @@ def good(frame: str | None, at: tuple[int, int] | None, label: str | None, cache
 def bad() -> Path:
     """Cut the first row of the committed worst-frame figure (layout of ``gamesr.analysis``)."""
     im = Image.open(ROOT / "results/failure/test/worst_espcn_gan_rgb_lpips_tr.jpg").convert("RGB")
+    # the offsets below fit this figure size only; a regenerated figure must be measured again
+    assert im.size == (2076, 1426), f"unexpected figure size {im.size}"
     y, size = 179, 188
     cols = {"LR girdi": 503, "Gerçek görüntü": 728, "Bikübik": 954, "L1": 1179, "L1 + VGG": 1405, "L1 → GAN": 1631}
     crops = [np.asarray(im.crop((cols[l] + 1, y + 1, cols[l] + size - 1, y + size - 1))) for l, _ in COLUMNS]
