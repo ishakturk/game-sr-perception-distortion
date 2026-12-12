@@ -178,7 +178,7 @@ bölütlemede sınıf kimliği kırmızı kanaldadır.
 code("""
 FRAME_IDS = ([f"dynamic_town05_{s:02d}_00000020" for s in range(0, 20, 2)]
              + ["dynamic_town05_19_00000040", "dynamic_town05_03_00000030"])[:N_FRAMES]
-DEMO_FRAME = "dynamic_town05_06_00000020"   # frame of the live demo in the talk
+DEMO_FRAME, DEMO_AT = "static_town05_08_00000000", (544, 0)   # good example of slide 8: building facade, crop (y, x)
 NEEDED = [("720p", "rgb"), ("720p", "depth"), ("1440p", "rgb"), ("1440p", "depth"), ("1440p", "seg")]
 MEMBER = re.compile(r"(dynamic|static)_town(\\d+)/(\\d+)/(720p|1440p)/(\\d+)\\.(rgb|depth|seg)\\.png$")
 
@@ -886,27 +886,32 @@ except ImportError:
 
 md("""
 ## 10. Demo
-Tek hücrelik demo: bir Town05 LR karesi bütün yöntemlerle büyütülür; gökyüzü dışında en çok
-yüksek frekans enerjisi olan 192×192'lik bölge otomatik seçilip yakınlaştırılır ve her yöntem için
-yerel $\\log_2 \\rho$ haritası çizilir (mavi: bulanık, kırmızı: referanstan fazla yüksek frekans).
+Tek hücrelik demo: bir Town05 LR karesi bütün yöntemlerle büyütülür, 256×256'lık bir bölge
+yakınlaştırılır ve her yöntem için yerel $\\log_2 \\rho$ haritası çizilir (mavi: bulanık, kırmızı:
+referanstan fazla yüksek frekans). Varsayılan, sunumun 8. slaytındaki iyi örnektir (bina cephesi);
+`demo("<kare>", at=(y, x))` başka bir kareyi ve bölgeyi gösterir, `at=None` ise gökyüzü dışında
+en dokulu bölgeyi kendisi seçer.
 """)
 
 code("""
 from gamesr.metrics import hf_ratio_map   # local rho map (sliding window), used only for the picture
 
 
-def demo(frame_id: str = DEMO_FRAME, size: int = 192, seed: int = 0):
+def demo(frame_id: str = DEMO_FRAME, at: tuple[int, int] | None = DEMO_AT, size: int = 256, seed: int = 0):
     frame = load_frame(frame_id)
     gt = to_t(frame["hr"])
     shown = {"Bikübik": ("bicubic", None), "Lanczos-3 + USM": ("lanczos_usm", None),
              "L1": ("espcn_l1_rgb", None), "L1 + VGG": ("espcn_vgg_rgb", None),
              "L1 → GAN": ("espcn_gan_rgb", None), "L1 → GAN (RGB-D)": ("espcn_gan_rgbd", None)}
+    per_image = pd.read_csv(REPO / "results" / "test" / "per_image.csv")   # whole-frame LPIPS of this seed
+    scores = per_image[(per_image.frame_id == frame_id) & (per_image.seed == seed)].set_index("method")["lpips"].to_dict()
     preds = {k: predict(m, seed, frame, None if m in CLASSICAL else load_espcn(m, seed)[0]) for k, (m, _) in shown.items()}
-    # most textured non-sky window of the ground truth (stride size/4)
-    e = highpass(rgb_to_luma(gt))[0, 0] ** 2
-    e[torch.from_numpy(frame["hr_depth"] >= DEPTH_FAR_M - 1).to(e.device)] = 0
-    s = F.avg_pool2d(e[None, None].float(), size, stride=size // 4)[0, 0]
-    iy, ix = divmod(int(s.argmax()), s.shape[1]); y, x = iy * (size // 4), ix * (size // 4)
+    if at is None:  # most textured non-sky window of the ground truth (stride size/4)
+        e = highpass(rgb_to_luma(gt))[0, 0] ** 2
+        e[torch.from_numpy(frame["hr_depth"] >= DEPTH_FAR_M - 1).to(e.device)] = 0
+        s = F.avg_pool2d(e[None, None].float(), size, stride=size // 4)[0, 0]
+        iy, ix = divmod(int(s.argmax()), s.shape[1]); at = (iy * (size // 4), ix * (size // 4))
+    y, x = at
     cut = lambda t: t[0, :, y:y + size, x:x + size].permute(1, 2, 0).float().cpu().numpy()
 
     n = len(preds)
@@ -920,9 +925,11 @@ def demo(frame_id: str = DEMO_FRAME, size: int = 192, seed: int = 0):
     a = fig.add_subplot(gs[0, 5]); a.axis("off")
     a.text(0, 0.5, "2. satır: yakınlaştırılmış bölge\\n3. satır: yerel log₂ ρ\\n  mavi < 0: bulanık\\n  kırmızı > 0: fazla yüksek frekans", va="center", fontsize=10)
     for k, (name, sr) in enumerate(preds.items()):
-        m = all_metrics(sr, gt)
+        win = lambda t: t[..., y:y + size, x:x + size]
+        crop_lpips, crop_rho = lpips_dist(win(sr), win(gt)), rho(win(sr), win(gt))
+        frame_lpips = scores.get(shown[name][0], float("nan"))
         a = fig.add_subplot(gs[1, k]); a.imshow(cut(sr), interpolation="nearest"); a.axis("off")
-        a.set_title(f"{name}\\nPSNR {m['psnr']:.2f} dB · LPIPS {m['lpips']:.3f}\\nρ (tüm kare) {m['rho']:.2f}", fontsize=9)
+        a.set_title(f"{name}\\nkare LPIPS {frame_lpips:.3f}\\nbölge LPIPS {crop_lpips:.3f} · ρ {crop_rho:.2f}", fontsize=9)
         local = hf_ratio_map(sr[..., y:y + size, x:x + size], gt[..., y:y + size, x:x + size], window=24)
         a = fig.add_subplot(gs[2, k]); im = a.imshow(np.log2(local), cmap="RdBu_r", vmin=-3, vmax=3); a.axis("off")
     fig.colorbar(im, ax=fig.axes[-1], fraction=0.046, label="yerel log₂ ρ")
